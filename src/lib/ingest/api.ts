@@ -1,0 +1,250 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { LawdCode } from "../../data/lawd-codes";
+import { callAllPages, callDataGoKr } from "./datagokr";
+import type { ComplexInput, Dataset, TradeInput } from "./types";
+
+// 엔드포인트는 data.go.kr 의 서비스 개편에 대비해 환경변수로 바꿀 수 있습니다.
+const MOLIT_TRADE_URL =
+  process.env.MOLIT_TRADE_URL ||
+  "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade";
+const KAPT_LIST_URL =
+  process.env.KAPT_LIST_URL || "https://apis.data.go.kr/1613000/AptListService3/getSigunguAptList3";
+const KAPT_BASIC_URL =
+  process.env.KAPT_BASIC_URL ||
+  "https://apis.data.go.kr/1613000/AptBasisInfoServiceV4/getAphusBassInfoV4";
+
+type Options = {
+  serviceKey: string;
+  kakaoRestKey?: string;
+  regions: LawdCode[];
+  months: number;
+  cacheDir: string;
+  log?: (msg: string) => void;
+};
+
+type KaptComplex = {
+  kaptCode: string;
+  kaptName: string;
+  bjdCode: string;
+  dong: string;
+  households: number | null;
+  buildings: number | null;
+  approvalDate: string | null;
+  address: string | null;
+  roadAddress: string | null;
+};
+
+type RawTrade = TradeInput & { aptNm: string; aptSeq: string; umdNm: string; umdCd: string; jibun: string; buildYear: number | null };
+
+const str = (v: unknown) => (v == null ? "" : String(v).trim());
+const num = (v: unknown) => {
+  const n = Number(str(v).replace(/,/g, ""));
+  return Number.isFinite(n) && str(v) !== "" ? n : null;
+};
+
+export function normalizeName(name: string) {
+  return name
+    .replace(/\(.*?\)/g, "")
+    .replace(/아파트|APT/gi, "")
+    .replace(/[\s·.\-_]/g, "")
+    .toLowerCase();
+}
+
+function readJson<T>(file: string, fallback: T): T {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (i < items.length) {
+        const idx = i++;
+        out[idx] = await fn(items[idx]);
+      }
+    }),
+  );
+  return out;
+}
+
+function recentMonths(n: number, now = new Date()) {
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    out.push(`${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<KaptComplex[]> {
+  const list = await callAllPages(KAPT_LIST_URL, opts.serviceKey, { sigunguCode: region.code });
+  const cacheFile = path.join(opts.cacheDir, "kapt-basic.json");
+  const cache = readJson<Record<string, Record<string, unknown>>>(cacheFile, {});
+  const result = await mapLimit(list, 4, async (row) => {
+    const kaptCode = str(row.kaptCode);
+    let info = cache[kaptCode];
+    if (!info) {
+      try {
+        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode });
+        info = (body.item ?? body.items[0] ?? {}) as Record<string, unknown>;
+        cache[kaptCode] = info;
+      } catch (err) {
+        opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
+        info = {};
+      }
+    }
+    const usedate = str(info.kaptUsedate);
+    return {
+      kaptCode,
+      kaptName: str(row.kaptName),
+      bjdCode: str(row.bjdCode || info.bjdCode),
+      // 시 아래 구가 있는 지역은 as3=구, as4=동 이므로 동/가/리/읍/면으로 끝나는 값을 고릅니다.
+      dong: [str(row.as3), str(row.as4)].filter((v) => /(동|가|리|읍|면)$/.test(v)).pop() ?? "",
+      households: num(info.kaptdaCnt),
+      buildings: num(info.kaptDongCnt),
+      approvalDate: usedate.length >= 8 ? `${usedate.slice(0, 4)}-${usedate.slice(4, 6)}-${usedate.slice(6, 8)}` : null,
+      address: str(info.kaptAddr) || null,
+      roadAddress: str(info.doroJuso) || null,
+    } satisfies KaptComplex;
+  });
+  fs.writeFileSync(cacheFile, JSON.stringify(cache));
+  return result;
+}
+
+async function fetchTrades(opts: Options, region: LawdCode): Promise<RawTrade[]> {
+  const out: RawTrade[] = [];
+  for (const ym of recentMonths(opts.months)) {
+    const items = await callAllPages(MOLIT_TRADE_URL, opts.serviceKey, { LAWD_CD: region.code, DEAL_YMD: ym });
+    for (const it of items) {
+      if (str(it.cdealType) === "O") continue; // 해제된 거래 제외
+      const y = num(it.dealYear), m = num(it.dealMonth), d = num(it.dealDay);
+      const price = num(it.dealAmount);
+      const area = num(it.excluUseAr);
+      if (!y || !m || !d || !price || !area) continue;
+      out.push({
+        dealDate: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        price,
+        area,
+        floor: num(it.floor),
+        aptNm: str(it.aptNm),
+        aptSeq: str(it.aptSeq),
+        umdNm: str(it.umdNm),
+        umdCd: str(it.umdCd),
+        jibun: str(it.jibun),
+        buildYear: num(it.buildYear),
+      });
+    }
+    opts.log?.(`  ${region.sigungu} ${ym}: 누적 ${out.length}건`);
+  }
+  return out;
+}
+
+async function geocode(opts: Options, query: string, cache: Record<string, [number, number] | null>) {
+  if (!opts.kakaoRestKey || !query) return null;
+  if (query in cache) return cache[query];
+  const url = `https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(query)}`;
+  try {
+    const res = await fetch(url, { headers: { Authorization: `KakaoAK ${opts.kakaoRestKey}` } });
+    const json = (await res.json()) as { documents?: { x: string; y: string }[] };
+    const doc = json.documents?.[0];
+    cache[query] = doc ? [Number(doc.y), Number(doc.x)] : null;
+  } catch {
+    return null;
+  }
+  return cache[query];
+}
+
+function matchKapt(trades: RawTrade[], sggCode: string, kapts: KaptComplex[]) {
+  const t = trades[0];
+  const bjd = `${sggCode}${t.umdCd}`;
+  const target = normalizeName(t.aptNm);
+  const sameDong = kapts.filter((k) => k.bjdCode === bjd || k.dong === t.umdNm);
+  const pool = sameDong.length ? sameDong : kapts;
+  return (
+    pool.find((k) => normalizeName(k.kaptName) === target) ??
+    pool.find((k) => {
+      const n = normalizeName(k.kaptName);
+      return n.length >= 2 && target.length >= 2 && (n.includes(target) || target.includes(n));
+    }) ??
+    null
+  );
+}
+
+/** 국토부 실거래가 + K-apt 단지정보를 수집해 단지 단위로 집계합니다. */
+export async function buildApiDataset(opts: Options): Promise<Dataset> {
+  fs.mkdirSync(opts.cacheDir, { recursive: true });
+  const geoCacheFile = path.join(opts.cacheDir, "geocode.json");
+  const geoCache = readJson<Record<string, [number, number] | null>>(geoCacheFile, {});
+  const complexes: ComplexInput[] = [];
+
+  for (const region of opts.regions) {
+    opts.log?.(`▶ ${region.sido} ${region.sigungu} (${region.code})`);
+    const [kapts, trades] = await Promise.all([fetchKaptComplexes(opts, region), fetchTrades(opts, region)]);
+
+    const groups = new Map<string, RawTrade[]>();
+    for (const t of trades) {
+      const key = t.aptSeq || `${t.umdCd}:${normalizeName(t.aptNm)}`;
+      groups.set(key, [...(groups.get(key) ?? []), t]);
+    }
+
+    const byKapt = new Map<string, ComplexInput>();
+    for (const k of kapts) {
+      byKapt.set(k.kaptCode, {
+        sourceKey: `kapt:${k.kaptCode}`,
+        kaptCode: k.kaptCode,
+        name: k.kaptName,
+        sido: region.sido,
+        sigungu: region.sigungu,
+        dong: k.dong,
+        address: k.address,
+        roadAddress: k.roadAddress,
+        lawdCd: region.code,
+        households: k.households,
+        buildings: k.buildings,
+        approvalDate: k.approvalDate,
+        buildYear: k.approvalDate ? Number(k.approvalDate.slice(0, 4)) : null,
+        trades: [],
+      });
+    }
+
+    for (const [key, group] of groups) {
+      const kapt = matchKapt(group, region.code, kapts);
+      const tradesOnly = group.map(({ dealDate, price, area, floor }) => ({ dealDate, price, area, floor }));
+      if (kapt) {
+        const c = byKapt.get(kapt.kaptCode)!;
+        c.trades.push(...tradesOnly);
+        c.buildYear ??= group[0].buildYear;
+      } else {
+        const t = group[0];
+        byKapt.set(`trade:${key}`, {
+          sourceKey: `trade:${region.code}:${key}`,
+          name: t.aptNm,
+          sido: region.sido,
+          sigungu: region.sigungu,
+          dong: t.umdNm,
+          address: `${region.sido} ${region.sigungu} ${t.umdNm} ${t.jibun}`.trim(),
+          lawdCd: region.code,
+          buildYear: t.buildYear,
+          trades: tradesOnly,
+        });
+      }
+    }
+
+    const regionComplexes = [...byKapt.values()];
+    await mapLimit(regionComplexes, 4, async (c) => {
+      const coords =
+        (await geocode(opts, c.roadAddress ?? "", geoCache)) ?? (await geocode(opts, c.address ?? "", geoCache));
+      if (coords) [c.lat, c.lng] = coords;
+    });
+    fs.writeFileSync(geoCacheFile, JSON.stringify(geoCache));
+    opts.log?.(`  단지 ${regionComplexes.length}개, 거래 ${trades.length}건`);
+    complexes.push(...regionComplexes);
+  }
+  return { source: "api", complexes };
+}
