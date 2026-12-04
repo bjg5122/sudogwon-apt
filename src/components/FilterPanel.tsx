@@ -1,0 +1,272 @@
+"use client";
+
+import { useMemo } from "react";
+import { toPyeong } from "@/lib/format";
+import { DEFAULT_FILTERS, type FilterState, type Region } from "./types";
+
+type Props = {
+  filters: FilterState;
+  regions: Region[];
+  onChange: (patch: Partial<FilterState>) => void;
+};
+
+type Range = { label: string; min: string; max: string };
+
+const PRICE_PRESETS: Range[] = [
+  { label: "5억 이하", min: "", max: "5" },
+  { label: "5~10억", min: "5", max: "10" },
+  { label: "10~15억", min: "10", max: "15" },
+  { label: "15~20억", min: "15", max: "20" },
+  { label: "20억 이상", min: "20", max: "" },
+];
+
+const AREA_PRESETS: Range[] = [
+  { label: "~60㎡ (~25평형)", min: "", max: "60" },
+  { label: "60~85㎡ (25~34평형)", min: "60", max: "85" },
+  { label: "85~135㎡ (35~50평형)", min: "85", max: "135" },
+  { label: "135㎡~ (50평형~)", min: "135", max: "" },
+];
+
+const HOUSEHOLD_PRESETS: Range[] = [
+  { label: "300+", min: "300", max: "" },
+  { label: "500+", min: "500", max: "" },
+  { label: "1,000+", min: "1000", max: "" },
+  { label: "2,000+", min: "2000", max: "" },
+  { label: "5,000+", min: "5000", max: "" },
+];
+
+const thisYear = new Date().getFullYear();
+const YEAR_PRESETS: Range[] = [
+  { label: "5년 이내", min: String(thisYear - 5), max: "" },
+  { label: "10년 이내", min: String(thisYear - 10), max: "" },
+  { label: "20년 이내", min: String(thisYear - 20), max: "" },
+  { label: "30년 이상", min: "", max: String(thisYear - 30) },
+];
+
+const STATION_PRESETS = [
+  { label: "무관", value: "" },
+  { label: "500m (도보 7분)", value: "500" },
+  { label: "1km (도보 15분)", value: "1000" },
+  { label: "1.5km", value: "1500" },
+];
+
+const MONTH_PRESETS = ["3", "6", "12", "24"];
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="border-b border-gray-100 px-4 py-4">
+      <div className="mb-2 flex items-baseline justify-between">
+        <h3 className="text-sm font-bold text-gray-900">{title}</h3>
+        {hint && <span className="text-xs text-gray-400">{hint}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition ${
+        active
+          ? "border-indigo-600 bg-indigo-600 text-white"
+          : "border-gray-200 bg-white text-gray-700 hover:border-indigo-300 hover:text-indigo-700"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function RangeInputs({
+  min,
+  max,
+  unit,
+  step,
+  onMin,
+  onMax,
+  placeholderMin = "최소",
+  placeholderMax = "최대",
+}: {
+  min: string;
+  max: string;
+  unit: string;
+  step?: string;
+  onMin: (v: string) => void;
+  onMax: (v: string) => void;
+  placeholderMin?: string;
+  placeholderMax?: string;
+}) {
+  const cls =
+    "w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
+  return (
+    <div className="mt-2 flex items-center gap-1.5 text-sm text-gray-500">
+      <input type="number" inputMode="decimal" step={step} value={min} placeholder={placeholderMin} onChange={(e) => onMin(e.target.value)} className={cls} />
+      <span>~</span>
+      <input type="number" inputMode="decimal" step={step} value={max} placeholder={placeholderMax} onChange={(e) => onMax(e.target.value)} className={cls} />
+      <span className="shrink-0">{unit}</span>
+    </div>
+  );
+}
+
+function Presets({
+  presets,
+  min,
+  max,
+  onPick,
+}: {
+  presets: Range[];
+  min: string;
+  max: string;
+  onPick: (r: Range) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {presets.map((p) => {
+        const active = p.min === min && p.max === max;
+        return (
+          <Chip key={p.label} active={active} onClick={() => onPick(active ? { ...p, min: "", max: "" } : p)}>
+            {p.label}
+          </Chip>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function FilterPanel({ filters: f, regions, onChange }: Props) {
+  const sidos = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of regions) m.set(r.sido, (m.get(r.sido) ?? 0) + r.count);
+    const order = ["서울특별시", "인천광역시", "경기도"];
+    return [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  }, [regions]);
+  const sigungus = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of regions) if (!f.sido || r.sido === f.sido) m.set(r.sigungu, (m.get(r.sigungu) ?? 0) + r.count);
+    return [...m];
+  }, [regions, f.sido]);
+  const dongs = useMemo(
+    () => regions.filter((r) => r.sigungu === f.sigungu && (!f.sido || r.sido === f.sido)),
+    [regions, f.sido, f.sigungu],
+  );
+
+  const select =
+    "w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-indigo-500 disabled:bg-gray-50 disabled:text-gray-400";
+  const areaHint =
+    f.areaMin || f.areaMax
+      ? `전용 ${f.areaMin ? toPyeong(Number(f.areaMin)).toFixed(0) : "0"}~${f.areaMax ? toPyeong(Number(f.areaMax)).toFixed(0) : "∞"}평`
+      : "전용면적 기준";
+
+  return (
+    <div className="text-gray-800">
+      <Section title="지역">
+        <div className="grid grid-cols-1 gap-2">
+          <select aria-label="시/도" className={select} value={f.sido} onChange={(e) => onChange({ sido: e.target.value, sigungu: "", dong: "" })}>
+            <option value="">수도권 전체</option>
+            {sidos.map(([name, count]) => (
+              <option key={name} value={name}>
+                {name} ({count})
+              </option>
+            ))}
+          </select>
+          <select aria-label="시/군/구" className={select} value={f.sigungu} onChange={(e) => onChange({ sigungu: e.target.value, dong: "" })}>
+            <option value="">시/군/구 전체</option>
+            {sigungus.map(([name, count]) => (
+              <option key={name} value={name}>
+                {name} ({count})
+              </option>
+            ))}
+          </select>
+          <select aria-label="읍/면/동" className={select} value={f.dong} disabled={!f.sigungu} onChange={(e) => onChange({ dong: e.target.value })}>
+            <option value="">{f.sigungu ? "읍/면/동 전체" : "시/군/구를 먼저 선택"}</option>
+            {dongs.map((r) => (
+              <option key={r.dong} value={r.dong}>
+                {r.dong} ({r.count})
+              </option>
+            ))}
+          </select>
+          <input
+            type="search"
+            placeholder="단지명 검색"
+            value={f.q}
+            onChange={(e) => onChange({ q: e.target.value })}
+            className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+      </Section>
+
+      <Section title="실거래가" hint="매매, 해제거래 제외">
+        <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500">
+          <span className="w-14 shrink-0">최근</span>
+          {MONTH_PRESETS.map((m) => (
+            <Chip key={m} active={f.months === m} onClick={() => onChange({ months: m })}>
+              {m}개월
+            </Chip>
+          ))}
+        </div>
+        <div className="mb-3 flex items-center gap-1.5 text-xs text-gray-500">
+          <span className="w-14 shrink-0">가격 기준</span>
+          <Chip active={f.priceBasis === "latest"} onClick={() => onChange({ priceBasis: "latest" })}>
+            최근 거래가
+          </Chip>
+          <Chip active={f.priceBasis === "avg"} onClick={() => onChange({ priceBasis: "avg" })}>
+            기간 평균
+          </Chip>
+        </div>
+        <Presets presets={PRICE_PRESETS} min={f.priceMin} max={f.priceMax} onPick={(r) => onChange({ priceMin: r.min, priceMax: r.max })} />
+        <RangeInputs min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
+      </Section>
+
+      <Section title="평형 / 전용면적" hint={areaHint}>
+        <Presets presets={AREA_PRESETS} min={f.areaMin} max={f.areaMax} onPick={(r) => onChange({ areaMin: r.min, areaMax: r.max })} />
+        <RangeInputs min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
+        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+          면적 조건을 주면 해당 면적 거래만으로 가격을 집계합니다. 평형은 공급면적 기준 대략값입니다.
+        </p>
+      </Section>
+
+      <Section title="세대수">
+        <Presets presets={HOUSEHOLD_PRESETS} min={f.householdsMin} max={f.householdsMax} onPick={(r) => onChange({ householdsMin: r.min, householdsMax: r.max })} />
+        <RangeInputs min={f.householdsMin} max={f.householdsMax} unit="세대" onMin={(v) => onChange({ householdsMin: v })} onMax={(v) => onChange({ householdsMax: v })} />
+      </Section>
+
+      <Section title="준공연도">
+        <Presets presets={YEAR_PRESETS} min={f.yearMin} max={f.yearMax} onPick={(r) => onChange({ yearMin: r.min, yearMax: r.max })} />
+        <RangeInputs min={f.yearMin} max={f.yearMax} unit="년" placeholderMin="1970" placeholderMax={String(thisYear)} onMin={(v) => onChange({ yearMin: v })} onMax={(v) => onChange({ yearMax: v })} />
+      </Section>
+
+      <Section title="가장 가까운 지하철역까지" hint="직선거리">
+        <div className="flex flex-wrap gap-1.5">
+          {STATION_PRESETS.map((p) => (
+            <Chip key={p.label} active={f.stationMax === p.value} onClick={() => onChange({ stationMax: p.value })}>
+              {p.label}
+            </Chip>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-1.5 text-sm text-gray-500">
+          <input
+            type="number"
+            value={f.stationMax}
+            placeholder="직접 입력"
+            onChange={(e) => onChange({ stationMax: e.target.value })}
+            className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500"
+          />
+          <span className="shrink-0">m 이내</span>
+        </div>
+      </Section>
+
+      <div className="px-4 py-4">
+        <button
+          type="button"
+          onClick={() => onChange({ ...DEFAULT_FILTERS })}
+          className="w-full rounded-md border border-gray-200 bg-white py-2 text-sm text-gray-600 hover:bg-gray-50"
+        >
+          조건 초기화
+        </button>
+      </div>
+    </div>
+  );
+}

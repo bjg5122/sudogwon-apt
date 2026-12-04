@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-noto-kr), "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+}
+
+html,
+body {
+  background: #f6f7f9;
+  color: #111827;
+  font-family: var(--font-sans);
+}
+
+.price-marker {
+  background: transparent;
+  border: none;
+}
+
+.price-marker > div {
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  position: relative;
+  width: max-content;
+}
+
+.price-marker > div::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-bottom: 0;
+  border-top-color: inherit;
+}
+
+.price-marker.selected > div {
+  outline: 3px solid #111827;
+  z-index: 1000;
+}
+
+.leaflet-container {
+  font-family: var(--font-sans);
+}
