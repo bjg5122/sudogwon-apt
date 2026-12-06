@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { formatArea, formatDate, formatDistance, formatPrice, pppColor } from "@/lib/format";
+import { formatArea, formatAskRange, formatDate, formatDistance, formatGap, formatPrice, gapClass, pppColor } from "@/lib/format";
 import type { ComplexRow } from "./types";
 
 type Props = {
@@ -70,10 +70,24 @@ export default function ComplexList({ items, selectedId, onSelect, onOpenDetail 
                 </Badge>
               )}
             </div>
-            {c.trade_count > 0 && (
+            {c.listing_count > 0 && (
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+                <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">호가</span>
+                <span className="font-bold text-gray-800">{formatAskRange(c.ask_min, c.ask_max)}</span>
+                <span className="text-gray-500">매물 {c.listing_count}건</span>
+                {c.ask_gap_pct != null && (
+                  <span className={gapClass(c.ask_gap_pct)} title="평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1">
+                    실거래 대비 {formatGap(c.ask_gap_pct)}
+                  </span>
+                )}
+              </div>
+            )}
+            {(c.trade_count > 0 || c.listing_count > 0) && (
               <div className="mt-1.5 flex items-center justify-between text-[11px] text-gray-500">
                 <span>
-                  거래 {c.trade_count}건 · 평균 {formatPrice(c.avg_price)} · 범위 {formatPrice(c.min_price)}~{formatPrice(c.max_price)}
+                  {c.trade_count > 0
+                    ? `거래 ${c.trade_count}건 · 평균 ${formatPrice(c.avg_price)} · 범위 ${formatPrice(c.min_price)}~${formatPrice(c.max_price)}`
+                    : "기간 내 거래 없음"}
                 </span>
                 <button
                   type="button"

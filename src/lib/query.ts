@@ -1,6 +1,16 @@
 import { getDb } from "./db";
 
-export type SortKey = "price_desc" | "price_asc" | "ppp_desc" | "households_desc" | "year_desc" | "station_asc" | "trades_desc";
+export type SortKey =
+  | "price_desc"
+  | "price_asc"
+  | "ppp_desc"
+  | "ask_asc"
+  | "ask_desc"
+  | "gap_asc"
+  | "households_desc"
+  | "year_desc"
+  | "station_asc"
+  | "trades_desc";
 
 export type Filters = {
   sido?: string;
@@ -13,6 +23,10 @@ export type Filters = {
   priceMax?: number;
   areaMin?: number;
   areaMax?: number;
+  askMin?: number; // 만원
+  askMax?: number;
+  gapMin?: number; // %
+  gapMax?: number;
   householdsMin?: number;
   householdsMax?: number;
   yearMin?: number;
@@ -48,12 +62,20 @@ export type ComplexRow = {
   latest_date: string | null;
   latest_area: number | null;
   latest_floor: number | null;
+  listing_count: number;
+  ask_min: number | null;
+  ask_max: number | null;
+  /** 평형별 (최저 호가 ÷ 동일 평형 최근 실거래 3건 평균 − 1)의 평균, % */
+  ask_gap_pct: number | null;
 };
 
 const SORT_SQL: Record<SortKey, string> = {
   price_desc: "{basis} DESC NULLS LAST",
   price_asc: "{basis} ASC NULLS LAST",
   ppp_desc: "avg_ppp DESC NULLS LAST",
+  ask_asc: "ask.ask_min ASC NULLS LAST",
+  ask_desc: "ask.ask_max DESC NULLS LAST",
+  gap_asc: "ask.ask_gap_pct ASC NULLS LAST",
   households_desc: "c.households DESC NULLS LAST",
   year_desc: "c.build_year DESC NULLS LAST",
   station_asc: "c.station_distance_m ASC NULLS LAST",
@@ -79,6 +101,10 @@ export function parseFilters(sp: URLSearchParams): Filters {
     priceMax: num(sp.get("priceMax")),
     areaMin: num(sp.get("areaMin")),
     areaMax: num(sp.get("areaMax")),
+    askMin: num(sp.get("askMin")),
+    askMax: num(sp.get("askMax")),
+    gapMin: num(sp.get("gapMin")),
+    gapMax: num(sp.get("gapMax")),
     householdsMin: num(sp.get("householdsMin")),
     householdsMax: num(sp.get("householdsMax")),
     yearMin: num(sp.get("yearMin")),
@@ -99,13 +125,25 @@ export function searchComplexes(f: Filters) {
   const db = getDb();
   const params: Record<string, string | number> = { since: sinceDate(f.months), limit: f.limit };
   const tradeWhere = ["deal_date >= @since"];
+  const listingWhere = ["1 = 1"];
   if (f.areaMin != null) {
     tradeWhere.push("area >= @areaMin");
+    listingWhere.push("area >= @areaMin");
     params.areaMin = f.areaMin;
   }
   if (f.areaMax != null) {
     tradeWhere.push("area <= @areaMax");
+    listingWhere.push("area <= @areaMax");
     params.areaMax = f.areaMax;
+  }
+  // 호가 범위는 "이 가격대 매물이 있는 단지"로 해석하고, 표시되는 호가 범위·괴리도 조건에 맞는 매물로 집계합니다.
+  if (f.askMin != null) {
+    listingWhere.push("asking_price >= @askMin");
+    params.askMin = f.askMin;
+  }
+  if (f.askMax != null) {
+    listingWhere.push("asking_price <= @askMax");
+    params.askMax = f.askMax;
   }
 
   const basis = f.priceBasis === "avg" ? "agg.avg_price" : "latest.price";
@@ -126,7 +164,10 @@ export function searchComplexes(f: Filters) {
   add("c.station_distance_m <= @stationMax", "stationMax", f.stationMax);
   add(`${basis} >= @priceMin`, "priceMin", f.priceMin);
   add(`${basis} <= @priceMax`, "priceMax", f.priceMax);
-  if (f.areaMin != null || f.areaMax != null) where.push("agg.trade_count > 0");
+  add("ask.ask_gap_pct >= @gapMin", "gapMin", f.gapMin);
+  add("ask.ask_gap_pct <= @gapMax", "gapMax", f.gapMax);
+  if (f.askMin != null || f.askMax != null) where.push("ask.listing_count > 0");
+  if (f.areaMin != null || f.areaMax != null) where.push("(agg.trade_count > 0 OR ask.listing_count > 0)");
 
   const sql = `
     WITH f AS (
@@ -139,15 +180,34 @@ export function searchComplexes(f: Filters) {
         MAX(price) AS max_price, AVG(price / (area / 3.3058)) AS avg_ppp, MIN(area) AS min_area, MAX(area) AS max_area
       FROM f GROUP BY complex_id
     ),
-    latest AS (SELECT * FROM f WHERE rn = 1)
+    latest AS (SELECT * FROM f WHERE rn = 1),
+    recent_by_area AS (
+      SELECT complex_id, ROUND(area, 0) AS a, AVG(price) AS recent_price FROM (
+        SELECT complex_id, area, price,
+          ROW_NUMBER() OVER (PARTITION BY complex_id, ROUND(area, 0) ORDER BY deal_date DESC, id DESC) AS arn
+        FROM f
+      ) WHERE arn <= 3 GROUP BY complex_id, ROUND(area, 0)
+    ),
+    ask_by_area AS (
+      SELECT complex_id, ROUND(area, 0) AS a, COUNT(*) AS n, MIN(asking_price) AS min_ask, MAX(asking_price) AS max_ask
+      FROM listings WHERE ${listingWhere.join(" AND ")} GROUP BY complex_id, ROUND(area, 0)
+    ),
+    ask AS (
+      SELECT l.complex_id, SUM(l.n) AS listing_count, MIN(l.min_ask) AS ask_min, MAX(l.max_ask) AS ask_max,
+        AVG((l.min_ask * 1.0 / r.recent_price - 1) * 100) AS ask_gap_pct
+      FROM ask_by_area l LEFT JOIN recent_by_area r ON r.complex_id = l.complex_id AND r.a = l.a
+      GROUP BY l.complex_id
+    )
     SELECT c.id, c.name, c.sido, c.sigungu, c.dong, c.address, c.lat, c.lng, c.households, c.buildings,
       c.build_year, c.station_name, c.station_lines, c.station_distance_m,
       COALESCE(agg.trade_count, 0) AS trade_count, agg.avg_price, agg.min_price, agg.max_price, agg.avg_ppp,
       agg.min_area, agg.max_area, latest.price AS latest_price, latest.deal_date AS latest_date,
-      latest.area AS latest_area, latest.floor AS latest_floor
+      latest.area AS latest_area, latest.floor AS latest_floor,
+      COALESCE(ask.listing_count, 0) AS listing_count, ask.ask_min, ask.ask_max, ask.ask_gap_pct
     FROM complexes c
     LEFT JOIN agg ON agg.complex_id = c.id
     LEFT JOIN latest ON latest.complex_id = c.id
+    LEFT JOIN ask ON ask.complex_id = c.id
     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
     ORDER BY ${SORT_SQL[f.sort].replace("{basis}", basis)}, c.name
     LIMIT @limit`;
@@ -182,5 +242,33 @@ export function getComplexDetail(id: number) {
        FROM trades WHERE complex_id = ? AND deal_date >= ? GROUP BY ROUND(area, 0) ORDER BY area`,
     )
     .all(id, sinceDate(12)) as { area: number; count: number; avg_price: number; latest_date: string }[];
-  return { complex, trades, byArea };
+  const listings = db
+    .prepare(
+      "SELECT area, asking_price, floor, listed_date, source FROM listings WHERE complex_id = ? ORDER BY area, asking_price LIMIT 200",
+    )
+    .all(id) as { area: number; asking_price: number; floor: number | null; listed_date: string; source: string }[];
+  const askByArea = db
+    .prepare(
+      `WITH l AS (
+         SELECT ROUND(area, 0) AS area, COUNT(*) AS count, MIN(asking_price) AS min_ask, MAX(asking_price) AS max_ask
+         FROM listings WHERE complex_id = @id GROUP BY ROUND(area, 0)
+       ),
+       t AS (
+         SELECT ROUND(area, 0) AS area, AVG(price) AS recent_price FROM (
+           SELECT area, price, ROW_NUMBER() OVER (PARTITION BY ROUND(area, 0) ORDER BY deal_date DESC, id DESC) AS rn
+           FROM trades WHERE complex_id = @id
+         ) WHERE rn <= 3 GROUP BY ROUND(area, 0)
+       )
+       SELECT l.*, t.recent_price, (l.min_ask * 1.0 / t.recent_price - 1) * 100 AS gap_pct
+       FROM l LEFT JOIN t ON t.area = l.area ORDER BY l.area`,
+    )
+    .all({ id }) as {
+    area: number;
+    count: number;
+    min_ask: number;
+    max_ask: number;
+    recent_price: number | null;
+    gap_pct: number | null;
+  }[];
+  return { complex, trades, byArea, listings, askByArea };
 }

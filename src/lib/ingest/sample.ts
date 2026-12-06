@@ -1,5 +1,5 @@
 import { SAMPLE_COMPLEXES } from "../../data/sample-complexes";
-import type { ComplexInput, Dataset, TradeInput } from "./types";
+import type { ComplexInput, Dataset, ListingInput, TradeInput } from "./types";
 
 function mulberry32(seed: number) {
   return () => {
@@ -21,6 +21,7 @@ function isoDate(d: Date) {
  */
 export function buildSampleDataset(now = new Date()): Dataset {
   const rand = mulberry32(20261202);
+  const listingRand = mulberry32(20261206);
   const complexes: ComplexInput[] = SAMPLE_COMPLEXES.map((row, idx) => {
     const [name, sido, sigungu, dong, lat, lng, households, buildings, buildYear, price84, areas] = row;
     const areaTypes = areas && areas.length ? areas : [59.9, 84.9];
@@ -41,6 +42,7 @@ export function buildSampleDataset(now = new Date()): Dataset {
       trades.push({ dealDate: isoDate(date), price: Math.round(price / 100) * 100, area, floor });
     }
     trades.sort((a, b) => a.dealDate.localeCompare(b.dealDate));
+    const listings = sampleListings(listingRand, now, price84, areaTypes, buildYear, households);
     return {
       sourceKey: `sample:${idx + 1}`,
       name,
@@ -55,7 +57,48 @@ export function buildSampleDataset(now = new Date()): Dataset {
       buildYear,
       approvalDate: `${buildYear}-01-01`,
       trades,
+      listings,
     };
   });
   return { source: "sample", complexes };
+}
+
+/**
+ * 단지별 매매 호가 샘플. 호가는 보통 최근 실거래보다 몇 % 높게 형성되므로 평형별로
+ * 단지 고유 프리미엄(-3%~+12%)에 매물별 편차를 더합니다. 일부 단지·평형은 매물이 없습니다.
+ * 거래 생성과 별도 시드를 써서 기존 샘플 거래는 바뀌지 않습니다.
+ */
+function sampleListings(
+  rand: () => number,
+  now: Date,
+  price84: number,
+  areaTypes: number[],
+  buildYear: number,
+  households: number,
+): ListingInput[] {
+  if (rand() < 0.08) return [];
+  const premium = -0.03 + rand() * 0.15;
+  const out: ListingInput[] = [];
+  for (const area of areaTypes) {
+    if (rand() < 0.15) continue;
+    const count = 1 + Math.floor(rand() * Math.min(8, 2 + households / 800));
+    const sizeFactor = Math.pow(area / 84.9, 0.82);
+    for (let i = 0; i < count; i++) {
+      const floorTotal = buildYear < 1990 ? 15 : 25 + Math.floor(rand() * 15);
+      const floor = 1 + Math.floor(rand() * floorTotal);
+      const floorFactor = floor <= 3 ? 0.95 : floor >= floorTotal - 5 ? 1.03 : 1;
+      const noise = 1 + (rand() - 0.4) * 0.08;
+      const price = price84 * 10000 * sizeFactor * (1 + premium) * noise * floorFactor;
+      const daysAgo = Math.floor(rand() * 60);
+      out.push({
+        area,
+        askingPrice: Math.round(price / 500) * 500,
+        floor,
+        listedDate: isoDate(new Date(now.getTime() - daysAgo * 86400000)),
+        source: "sample",
+        sourceListingId: null,
+      });
+    }
+  }
+  return out;
 }

@@ -18,6 +18,9 @@ const SORTS: { value: SortKey; label: string }[] = [
   { value: "price_desc", label: "가격 높은순" },
   { value: "price_asc", label: "가격 낮은순" },
   { value: "ppp_desc", label: "3.3㎡당 가격순" },
+  { value: "ask_asc", label: "호가 낮은순" },
+  { value: "ask_desc", label: "호가 높은순" },
+  { value: "gap_asc", label: "호가 괴리 낮은순" },
   { value: "households_desc", label: "세대수 많은순" },
   { value: "year_desc", label: "신축순" },
   { value: "station_asc", label: "역 가까운순" },
@@ -90,11 +93,14 @@ export default function AptExplorer({ initialFilters }: { initialFilters: Filter
               title={`적재: ${meta.ingested_at ?? "-"}`}
             >
               {isSample ? "샘플 데이터" : "공공데이터 API"} · 단지 {Number(meta.complex_count ?? 0).toLocaleString("ko-KR")} · 거래{" "}
-              {Number(meta.trade_count ?? 0).toLocaleString("ko-KR")}건
+              {Number(meta.trade_count ?? 0).toLocaleString("ko-KR")}건 · 호가{" "}
+              {Number(meta.listing_count ?? 0).toLocaleString("ko-KR")}건
             </span>
           )}
         </div>
-        <div className="text-xs text-gray-400">국토교통부 실거래가 · K-apt 단지정보</div>
+        <div className="text-xs text-gray-400">
+          국토교통부 실거래가 · K-apt 단지정보 · 호가 {meta?.listing_sources?.includes("sample") ? "(샘플)" : meta?.listing_sources || "-"}
+        </div>
       </header>
 
       <div className="relative flex min-h-0 flex-1">
