@@ -4,7 +4,7 @@ import path from "node:path";
 import { STATIONS, type Station } from "../data/stations";
 import { nearestStation } from "./geo";
 import { buildSampleDataset } from "./ingest/sample";
-import type { Dataset } from "./ingest/types";
+import type { Dataset, ListingInput } from "./ingest/types";
 
 export type DB = Database.Database;
 
@@ -47,8 +47,22 @@ CREATE TABLE IF NOT EXISTS trades (
 );
 CREATE INDEX IF NOT EXISTS idx_trades_complex_date ON trades (complex_id, deal_date);
 CREATE INDEX IF NOT EXISTS idx_trades_date ON trades (deal_date);
+CREATE TABLE IF NOT EXISTS listings (
+  id INTEGER PRIMARY KEY,
+  complex_id INTEGER NOT NULL REFERENCES complexes(id) ON DELETE CASCADE,
+  area REAL NOT NULL,
+  asking_price INTEGER NOT NULL,
+  floor INTEGER,
+  listed_date TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_listing_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_listings_complex ON listings (complex_id, area);
+CREATE INDEX IF NOT EXISTS idx_listings_source ON listings (source);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 `;
+
+export type ListingRow = ListingInput & { complexId: number };
 
 export function openDb(file = dbPath()): DB {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -71,9 +85,10 @@ export function writeDataset(db: DB, dataset: Dataset, stations: Station[] = STA
     `INSERT INTO trades (complex_id, deal_date, price, area, floor) VALUES (?, ?, ?, ?, ?)`,
   );
   const setMeta = db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`);
+  const listings: ListingRow[] = [];
 
   const tx = db.transaction(() => {
-    db.exec("DELETE FROM trades; DELETE FROM complexes;");
+    db.exec("DELETE FROM listings; DELETE FROM trades; DELETE FROM complexes;");
     let tradeCount = 0;
     for (const c of dataset.complexes) {
       const near = c.lat != null && c.lng != null ? nearestStation(c.lat, c.lng, stations) : null;
@@ -101,13 +116,60 @@ export function writeDataset(db: DB, dataset: Dataset, stations: Station[] = STA
         insertTrade.run(lastInsertRowid, t.dealDate, t.price, t.area, t.floor);
         tradeCount++;
       }
+      for (const l of c.listings ?? []) listings.push({ ...l, complexId: Number(lastInsertRowid) });
     }
     setMeta.run("source", dataset.source);
     setMeta.run("ingested_at", new Date().toISOString());
     setMeta.run("complex_count", String(dataset.complexes.length));
     setMeta.run("trade_count", String(tradeCount));
+    db.prepare("DELETE FROM meta WHERE key LIKE 'listing%'").run();
+    if (listings.length) insertListings(db, listings);
   });
   tx();
+}
+
+function insertListings(db: DB, rows: ListingRow[]) {
+  const insert = db.prepare(
+    `INSERT INTO listings (complex_id, area, asking_price, floor, listed_date, source, source_listing_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const r of rows) {
+    insert.run(r.complexId, r.area, Math.round(r.askingPrice), r.floor ?? null, r.listedDate, r.source, r.sourceListingId ?? null);
+  }
+  const { n } = db.prepare("SELECT COUNT(*) AS n FROM listings").get() as { n: number };
+  const sources = db.prepare("SELECT DISTINCT source FROM listings ORDER BY source").all() as { source: string }[];
+  const setMeta = db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`);
+  setMeta.run("listing_count", String(n));
+  setMeta.run("listing_sources", sources.map((s) => s.source).join(","));
+  setMeta.run("listings_ingested_at", new Date().toISOString());
+}
+
+/**
+ * 호가 스냅샷 교체. 같은 source 의 기존 매물을 지우고 새로 넣습니다(다른 source 는 유지).
+ * `replaceAll` 이면 source 와 무관하게 전부 교체합니다.
+ */
+export function replaceListings(db: DB, source: string, rows: ListingRow[], replaceAll = false) {
+  db.transaction(() => {
+    if (replaceAll) db.prepare("DELETE FROM listings").run();
+    else db.prepare("DELETE FROM listings WHERE source = ?").run(source);
+    insertListings(db, rows);
+  })();
+}
+
+/** 호가 테이블 도입 이전에 만든 샘플 DB 에 샘플 호가를 채웁니다. */
+function backfillSampleListings(db: DB) {
+  const meta = db.prepare("SELECT value FROM meta WHERE key = ?");
+  if ((meta.get("source") as { value: string } | undefined)?.value !== "sample") return;
+  if (meta.get("listing_count")) return;
+  const ids = new Map(
+    (db.prepare("SELECT id, source_key FROM complexes").all() as { id: number; source_key: string }[]).map((r) => [r.source_key, r.id]),
+  );
+  const rows: ListingRow[] = [];
+  for (const c of buildSampleDataset().complexes) {
+    const complexId = ids.get(c.sourceKey);
+    if (complexId != null) for (const l of c.listings ?? []) rows.push({ ...l, complexId });
+  }
+  replaceListings(db, "sample", rows);
 }
 
 const globalForDb = globalThis as unknown as { __aptDb?: DB };
@@ -118,6 +180,7 @@ export function getDb(): DB {
   const db = openDb();
   const { n } = db.prepare("SELECT COUNT(*) AS n FROM complexes").get() as { n: number };
   if (n === 0) writeDataset(db, buildSampleDataset());
+  else backfillSampleListings(db);
   globalForDb.__aptDb = db;
   return db;
 }

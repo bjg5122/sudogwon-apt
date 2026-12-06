@@ -23,6 +23,7 @@ npm run dev            # http://localhost:3000
 | --- | --- |
 | 지역 | 시/도 → 시/군/구 → 읍/면/동, 단지명 검색 |
 | 실거래가 | 최근 3/6/12/24개월, 기준(최근 거래가·기간 평균), 억 단위 범위 |
+| 호가 | 매매 매물 호가 억 단위 범위(해당 가격대 매물이 있는 단지), 최근 실거래 대비 괴리(실거래 이하 / +5% 이내 / +10% 이상) |
 | 평형/전용면적 | 전용 ㎡ 범위(평형 프리셋). 면적 조건을 주면 해당 면적 거래만으로 가격을 집계 |
 | 세대수 / 준공연도 | 범위 + 프리셋 |
 | 지하철역 거리 | 가장 가까운 역까지 직선거리(m) |
@@ -53,6 +54,22 @@ API 응답(K-apt 기본정보, 좌표)은 `data/cache/` 에 캐시되어 재실�
 > 수도권 전체를 한 번에 받으면 시군구 약 80개 × 12개월 + 단지 수천 개의 기본정보 호출이 필요합니다.
 > 개발계정 일일 한도를 넘으면 `--regions` 로 나눠서 실행하세요.
 
+## 호가(매물 가격) 데이터
+
+호가는 공식 공개 API가 없어 `listings` 테이블에 어댑터로 넣습니다. 샘플 모드에서는 단지별 평형마다 결정적인 샘플 호가가 함께 생성됩니다
+(기존 샘플 DB는 처음 열 때 자동으로 채워짐). 포털(네이버 부동산 등) 화면 스크래핑은 약관 위반 소지가 있어 지원하지 않습니다.
+
+```bash
+npm run ingest:listings -- --sample                                   # 샘플 호가 다시 생성
+npm run ingest:listings -- --csv=scripts/listings.example.csv         # CSV 적재 (source=csv)
+npm run ingest:listings -- --csv=broker.csv --source=csv:broker-a      # 원천별 스냅샷 교체
+```
+
+- CSV 열: `area`(전용㎡), `asking_price`(만원 또는 `12억 5,000`) 필수. 단지는 `complex_key`(source_key) → `kapt_code` → `complex_name`+`sigungu`(+`dong`) 순으로 매칭하고, 매칭 실패 건은 출력됩니다. 선택 열: `floor`, `listed_date`, `listing_id`.
+- 같은 `source` 의 호가는 실행할 때마다 통째로 교체됩니다(스냅샷). `npm run ingest` 로 단지를 다시 적재하면 호가도 지워지므로 그 뒤에 다시 실행하세요.
+- 다른 원천은 `src/lib/ingest/listings.ts` 의 `ListingAdapter`(`source`, `load()`)를 구현해 `scripts/ingest-listings.ts` 에 연결합니다.
+- 괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 목록에서는 평형별 값을 평균합니다.
+
 ## 환경변수
 
 | 이름 | 필수 | 용도 |
@@ -61,6 +78,7 @@ API 응답(K-apt 기본정보, 좌표)은 `data/cache/` 에 캐시되어 재실�
 | `KAKAO_REST_API_KEY` | 실데이터 시 권장 | 주소 → 좌표. 없으면 단지가 지도·역 거리 필터에서 빠짐 |
 | `INGEST_REGIONS`, `INGEST_MONTHS` | 선택 | 수집 범위 |
 | `STATIONS_CSV` | 선택 | 역 좌표 CSV 교체 |
+| `LISTINGS_CSV` | 선택 | `ingest:listings` 기본 CSV 경로 |
 | `SQLITE_PATH` | 선택 | DB 경로 (기본 `data/app.db`) |
 | `NEXT_PUBLIC_MAP_TILE_URL` | 선택 | 지도 타일 교체 (기본 OpenStreetMap, 키 불필요) |
 
@@ -70,7 +88,9 @@ API 응답(K-apt 기본정보, 좌표)은 `data/cache/` 에 캐시되어 재실�
 scripts/ingest.ts            적재 CLI (샘플 / API)
 src/lib/ingest/api.ts        실거래가 + K-apt 수집·매칭·지오코딩
 src/lib/ingest/datagokr.ts   data.go.kr 호출 (XML/JSON, 페이지네이션, 재시도)
-src/lib/ingest/sample.ts     샘플 거래 생성기 (결정적)
+src/lib/ingest/sample.ts     샘플 거래·호가 생성기 (결정적)
+src/lib/ingest/listings.ts   호가 어댑터 (CSV·샘플), 단지 매칭
+scripts/ingest-listings.ts   호가 적재 CLI
 src/lib/db.ts                SQLite 스키마·저장·최근접 역 계산
 src/lib/query.ts             필터 → 단지별 집계 SQL
 src/app/api/*                /api/complexes, /api/complexes/[id], /api/regions

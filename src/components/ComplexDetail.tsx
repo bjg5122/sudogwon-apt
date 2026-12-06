@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { formatArea, formatDate, formatDistance, formatPrice, formatPriceShort } from "@/lib/format";
+import { formatArea, formatAskRange, formatDate, formatDistance, formatGap, formatPrice, formatPriceShort, gapClass } from "@/lib/format";
 
 type Detail = {
   complex: {
@@ -23,6 +23,8 @@ type Detail = {
   };
   trades: { deal_date: string; price: number; area: number; floor: number | null }[];
   byArea: { area: number; count: number; avg_price: number; latest_date: string }[];
+  listings: { area: number; asking_price: number; floor: number | null; listed_date: string; source: string }[];
+  askByArea: { area: number; count: number; min_ask: number; max_ask: number; recent_price: number | null; gap_pct: number | null }[];
 };
 
 function PriceChart({ trades }: { trades: Detail["trades"] }) {
@@ -139,6 +141,41 @@ export default function ComplexDetail({ id, onClose }: { id: number; onClose: ()
                 </>
               )}
             </dl>
+
+            <section>
+              <h3 className="mb-2 flex items-baseline justify-between font-bold">
+                평형별 호가
+                <span className="text-[11px] font-normal text-gray-400">
+                  {detail.listings.some((l) => l.source === "sample") ? "샘플 호가 · " : ""}최근 실거래 = 동일 평형 최근 3건 평균
+                </span>
+              </h3>
+              {detail.askByArea.length === 0 ? (
+                <p className="text-xs text-gray-400">등록된 호가가 없습니다.</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="text-gray-400">
+                    <tr>
+                      <th className="py-1 font-normal">전용면적</th>
+                      <th className="py-1 font-normal">호가 범위</th>
+                      <th className="py-1 font-normal">매물</th>
+                      <th className="py-1 font-normal">최근 실거래</th>
+                      <th className="py-1 text-right font-normal">괴리</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {detail.askByArea.map((a) => (
+                      <tr key={a.area}>
+                        <td className="py-1.5">{formatArea(a.area)}</td>
+                        <td className="py-1.5 font-medium">{formatAskRange(a.min_ask, a.max_ask)}</td>
+                        <td className="py-1.5">{a.count}</td>
+                        <td className="py-1.5">{formatPrice(a.recent_price)}</td>
+                        <td className={`py-1.5 text-right font-medium ${gapClass(a.gap_pct)}`}>{formatGap(a.gap_pct)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
 
             <section>
               <h3 className="mb-2 font-bold">거래가 추이</h3>
