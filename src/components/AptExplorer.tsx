@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
 import FilterPanel from "./FilterPanel";
-import { filtersToQuery, type ComplexRow, type FilterState, type Region, type SortKey } from "./types";
+import { filtersToQuery, resetAllFilters, type ComplexRow, type FilterState, type Region, type SortKey } from "./types";
 
 const ComplexMap = dynamic(() => import("./ComplexMap"), {
   ssr: false,
@@ -65,6 +65,7 @@ export default function AptExplorer({ initialFilters }: { initialFilters: Filter
   }, [query]);
 
   const onChange = useCallback((patch: Partial<FilterState>) => setFilters((f) => ({ ...f, ...patch })), []);
+  const resetAll = useCallback(() => setFilters((f) => resetAllFilters(f)), []);
   const closeDetail = useCallback(() => setDetailId(null), []);
 
   const items = result?.items ?? [];
@@ -107,7 +108,7 @@ export default function AptExplorer({ initialFilters }: { initialFilters: Filter
         <aside
           className={`${filtersOpen ? "absolute inset-y-0 left-0 z-[1500] shadow-xl" : "hidden"} w-80 shrink-0 overflow-y-auto border-r border-gray-200 bg-white lg:static lg:block lg:shadow-none`}
         >
-          <FilterPanel filters={filters} regions={regions} onChange={onChange} />
+          <FilterPanel filters={filters} regions={regions} onChange={onChange} onResetAll={resetAll} />
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">

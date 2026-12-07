@@ -50,6 +50,32 @@ export const DEFAULT_FILTERS: FilterState = {
   sort: "price_desc",
 };
 
+export type FilterGroup = { id: string; label: string; keys: (keyof FilterState)[] };
+
+/** 필터 패널의 그룹 단위. 그룹별 초기화와 "전체 초기화"(정렬은 유지)가 이 목록을 기준으로 동작합니다. */
+export const FILTER_GROUPS: FilterGroup[] = [
+  { id: "region", label: "지역", keys: ["sido", "sigungu", "dong", "q"] },
+  { id: "trade", label: "실거래가", keys: ["months", "priceBasis", "priceMin", "priceMax"] },
+  { id: "ask", label: "호가", keys: ["askMin", "askMax"] },
+  { id: "gap", label: "실거래 대비 괴리", keys: ["gapMin", "gapMax"] },
+  { id: "area", label: "평형", keys: ["areaMin", "areaMax"] },
+  { id: "households", label: "세대수", keys: ["householdsMin", "householdsMax"] },
+  { id: "year", label: "준공연도", keys: ["yearMin", "yearMax"] },
+  { id: "station", label: "역 거리", keys: ["stationMax"] },
+];
+
+export function groupActive(f: FilterState, g: FilterGroup) {
+  return g.keys.some((k) => f[k] !== DEFAULT_FILTERS[k]);
+}
+
+export function groupReset(g: FilterGroup): Partial<FilterState> {
+  return Object.fromEntries(g.keys.map((k) => [k, DEFAULT_FILTERS[k]]));
+}
+
+export function resetAllFilters(f: FilterState): FilterState {
+  return { ...DEFAULT_FILTERS, sort: f.sort };
+}
+
 const EOK_KEYS = new Set(["priceMin", "priceMax", "askMin", "askMax"]);
 
 export function filtersFromParams(sp: Record<string, string | string[] | undefined>): FilterState {
