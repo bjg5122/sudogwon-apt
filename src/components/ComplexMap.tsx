@@ -38,7 +38,10 @@ function priceIcon(c: ComplexRow, selected: boolean) {
 
 function FitBounds({ items }: { items: ComplexRow[] }) {
   const map = useMap();
-  const key = items.map((c) => c.id).join(",");
+  const key = items
+    .map((c) => c.id)
+    .sort((a, b) => a - b)
+    .join(",");
   useEffect(() => {
     const pts = items.filter((c) => c.lat != null && c.lng != null).map((c) => [c.lat!, c.lng!] as [number, number]);
     if (pts.length === 0) return;
