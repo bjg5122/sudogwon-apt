@@ -1,23 +1,34 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
 import FilterPanel from "./FilterPanel";
-import { filtersToQuery, resetAllFilters, type ComplexRow, type FilterState, type Region, type SortKey } from "./types";
+import {
+  FILTER_GROUPS,
+  filterIssues,
+  filtersToQuery,
+  groupActive,
+  groupReset,
+  resetAllFilters,
+  type ComplexRow,
+  type FilterState,
+  type Region,
+  type SortKey,
+} from "./types";
 
 const ComplexMap = dynamic(() => import("./ComplexMap"), {
   ssr: false,
-  loading: () => <div className="flex h-full items-center justify-center text-sm text-gray-400">지도 불러오는 중…</div>,
+  loading: () => <div className="flex h-full items-center justify-center text-sm text-gray-500">지도 불러오는 중…</div>,
 });
 
-type View = "split" | "list" | "map";
+export type View = "split" | "list" | "map";
 
 const SORTS: { value: SortKey; label: string }[] = [
-  { value: "price_desc", label: "가격 높은순" },
-  { value: "price_asc", label: "가격 낮은순" },
-  { value: "ppp_desc", label: "3.3㎡당 가격순" },
+  { value: "price_desc", label: "실거래가 높은순" },
+  { value: "price_asc", label: "실거래가 낮은순" },
+  { value: "ppp_desc", label: "3.3㎡당 실거래가 높은순" },
   { value: "ask_asc", label: "호가 낮은순" },
   { value: "ask_desc", label: "호가 높은순" },
   { value: "gap_asc", label: "호가 괴리 낮은순" },
@@ -29,18 +40,64 @@ const SORTS: { value: SortKey; label: string }[] = [
 
 type Result = { query: string; items: ComplexRow[]; meta: Record<string, string> };
 
-export default function AptExplorer({ initialFilters }: { initialFilters: FilterState }) {
+const DESKTOP_QUERY = "(min-width: 768px)";
+const WIDE_QUERY = "(min-width: 1024px)";
+function useMedia(query: string) {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", cb);
+      return () => mq.removeEventListener("change", cb);
+    },
+    () => window.matchMedia(query).matches,
+    () => true,
+  );
+}
+
+/** 필터 쿼리 + 보기 모드 + 열린 상세를 하나의 URL로 */
+function buildUrl(query: string, view: View, complexId: number | null) {
+  const sp = new URLSearchParams(query);
+  if (view !== "split") sp.set("view", view);
+  if (complexId != null) sp.set("complex", String(complexId));
+  const s = sp.toString();
+  return s ? `?${s}` : window.location.pathname;
+}
+
+const complexFromLocation = () => {
+  const v = Number(new URLSearchParams(window.location.search).get("complex"));
+  return Number.isInteger(v) && v > 0 ? v : null;
+};
+
+export default function AptExplorer({
+  initialFilters,
+  initialView = "split",
+  initialComplexId = null,
+}: {
+  initialFilters: FilterState;
+  initialView?: View;
+  initialComplexId?: number | null;
+}) {
   const [filters, setFilters] = useState(initialFilters);
   const [regions, setRegions] = useState<Region[]>([]);
   const [result, setResult] = useState<Result | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detailId, setDetailId] = useState<number | null>(null);
-  const [view, setView] = useState<View>("split");
+  const [failedQuery, setFailedQuery] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [selectedId, setSelectedId] = useState<number | null>(initialComplexId);
+  const [detailId, setDetailId] = useState<number | null>(initialComplexId);
+  const [view, setView] = useState<View>(initialView);
   const [showStations, setShowStations] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [relaxCounts, setRelaxCounts] = useState<{ query: string; counts: Record<string, number> } | null>(null);
+  const detailPushed = useRef(false);
+  const filterToggle = useRef<HTMLButtonElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
+  const isDesktop = useMedia(DESKTOP_QUERY);
+  const isWide = useMedia(WIDE_QUERY);
 
   const query = filtersToQuery(filters);
-  const loading = result?.query !== query;
+  const error = failedQuery === query;
+  const loading = result?.query !== query && !error;
+  const initialLoading = result == null && !error;
 
   useEffect(() => {
     fetch("/api/regions")
@@ -52,133 +109,343 @@ export default function AptExplorer({ initialFilters }: { initialFilters: Filter
   useEffect(() => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
       fetch(`/api/complexes?${query}`, { signal: ctrl.signal })
-        .then((r) => r.json())
-        .then((d) => setResult({ query, items: d.items, meta: d.meta }))
-        .catch(() => {});
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((d) => {
+          setResult({ query, items: d.items, meta: d.meta });
+          setFailedQuery(null);
+        })
+        .catch((e) => {
+          if (e.name !== "AbortError") setFailedQuery(query);
+        });
     }, 250);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [query]);
+  }, [query, reloadToken]);
 
-  const onChange = useCallback((patch: Partial<FilterState>) => setFilters((f) => ({ ...f, ...patch })), []);
-  const resetAll = useCallback(() => setFilters((f) => resetAllFilters(f)), []);
-  const closeDetail = useCallback(() => setDetailId(null), []);
+  // 필터·보기 변경은 현재 기록 항목을 교체하므로, 상세에서 뒤로가기를 눌러도 필터가 그대로 남습니다.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      window.history.replaceState(window.history.state, "", buildUrl(query, view, complexFromLocation()));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query, view]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const id = complexFromLocation();
+      detailPushed.current = id != null && window.history.state?.complex === id;
+      setDetailId(id);
+      if (id != null) setSelectedId(id);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const openDetail = useCallback(
+    (id: number) => {
+      setSelectedId(id);
+      setDetailId(id);
+      const url = buildUrl(query, view, id);
+      if (detailPushed.current) window.history.replaceState({ complex: id }, "", url);
+      else window.history.pushState({ complex: id }, "", url);
+      detailPushed.current = true;
+    },
+    [query, view],
+  );
+
+  const closeDetail = useCallback(() => {
+    if (detailPushed.current) {
+      window.history.back();
+      return;
+    }
+    setDetailId(null);
+    window.history.replaceState(null, "", buildUrl(query, view, null));
+  }, [query, view]);
 
   const items = result?.items ?? [];
   const meta = result?.meta;
   const isSample = meta?.source !== "api";
+  const showEmpty = !loading && !error && result != null && items.length === 0;
+  const issues = filterIssues(filters);
+  const activeGroups = FILTER_GROUPS.filter((g) => groupActive(filters, g));
+
+  // 0건이면 적용된 조건을 하나씩 뺐을 때의 결과 수를 미리 알려줍니다.
+  useEffect(() => {
+    if (!showEmpty) return;
+    const ctrl = new AbortController();
+    const groups = FILTER_GROUPS.filter((g) => groupActive(filters, g));
+    Promise.all(
+      groups.map((g) =>
+        fetch(`/api/complexes?${filtersToQuery({ ...filters, ...groupReset(g) })}`, { signal: ctrl.signal })
+          .then((r) => r.json())
+          .then((d) => [g.id, d.items.length] as const),
+      ),
+    )
+      .then((pairs) => setRelaxCounts({ query, counts: Object.fromEntries(pairs) }))
+      .catch(() => {});
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showEmpty, query]);
+
+  const onChange = useCallback((patch: Partial<FilterState>) => setFilters((f) => ({ ...f, ...patch })), []);
+  const resetAll = useCallback(() => setFilters((f) => resetAllFilters(f)), []);
+  const retry = useCallback(() => setReloadToken((t) => t + 1), []);
+
+  const closeFilters = useCallback(() => {
+    setFiltersOpen(false);
+    filterToggle.current?.focus();
+  }, []);
+  const drawerModal = filtersOpen && !isWide;
+  useEffect(() => {
+    if (!drawerModal) return;
+    drawerClose.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeFilters();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerModal, closeFilters]);
+
+  const mapVisible = view === "map" || (view === "split" && isDesktop);
+  const countText = initialLoading ? "—" : items.length.toLocaleString("ko-KR");
+  const counts = relaxCounts?.query === query ? relaxCounts.counts : null;
+
+  const emptyState = (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-gray-600">
+      <p className="text-base font-medium text-gray-800">조건에 맞는 단지가 없습니다</p>
+      {issues.length > 0 && (
+        <div className="w-full max-w-sm rounded-md bg-rose-50 p-3 text-left text-xs text-rose-700">
+          <p className="mb-1 font-semibold">입력값을 확인해 주세요</p>
+          <ul className="space-y-1.5">
+            {issues.map((i) => (
+              <li key={i.key + i.message} className="flex flex-wrap items-center gap-2">
+                <span>
+                  {FILTER_GROUPS.find((g) => g.id === i.group)?.label}: {i.message}
+                </span>
+                {i.fix && (
+                  <button
+                    type="button"
+                    onClick={() => onChange(i.fix!)}
+                    className="rounded border border-rose-200 bg-white px-1.5 py-0.5 font-medium hover:bg-rose-100"
+                  >
+                    {i.fixLabel}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {activeGroups.length > 0 ? (
+        <>
+          <p>아래 조건 중 하나를 빼 보세요.</p>
+          <div className="flex max-w-sm flex-wrap justify-center gap-1.5">
+            {activeGroups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => onChange(groupReset(g))}
+                className="min-h-9 rounded-full border border-indigo-200 bg-white px-3 text-xs text-indigo-700 hover:bg-indigo-50"
+              >
+                {g.label} 빼기{counts && counts[g.id] != null ? ` → ${counts[g.id].toLocaleString("ko-KR")}개` : ""}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={resetAll} className="text-xs text-gray-600 underline underline-offset-2 hover:text-indigo-700">
+            전체 초기화
+          </button>
+        </>
+      ) : (
+        <p>가격 범위나 평형 조건을 넓혀 보세요.</p>
+      )}
+    </div>
+  );
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="rounded border border-gray-200 px-2 py-1 text-sm lg:hidden"
-            onClick={() => setFiltersOpen((v) => !v)}
-          >
-            필터
-          </button>
-          <h1 className="text-lg font-bold tracking-tight">
-            수도권 아파트 <span className="text-indigo-600">단지 탐색</span>
-          </h1>
-          {meta && (
-            <span
-              className={`hidden rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline ${
-                isSample ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"
-              }`}
-              title={`적재: ${meta.ingested_at ?? "-"}`}
-            >
-              {isSample ? "샘플 데이터" : "공공데이터 API"} · 단지 {Number(meta.complex_count ?? 0).toLocaleString("ko-KR")} · 거래{" "}
-              {Number(meta.trade_count ?? 0).toLocaleString("ko-KR")}건 · 호가{" "}
-              {Number(meta.listing_count ?? 0).toLocaleString("ko-KR")}건
-            </span>
-          )}
-        </div>
-        <div className="text-xs text-gray-400">
-          국토교통부 실거래가 · K-apt 단지정보 · 호가 {meta?.listing_sources?.includes("sample") ? "(샘플)" : meta?.listing_sources || "-"}
-        </div>
-      </header>
-
-      <div className="relative flex min-h-0 flex-1">
-        <aside
-          className={`${filtersOpen ? "absolute inset-y-0 left-0 z-[1500] shadow-xl" : "hidden"} w-80 shrink-0 overflow-y-auto border-r border-gray-200 bg-white lg:static lg:block lg:shadow-none`}
+    <>
+      <div className="flex h-dvh flex-col" inert={detailId != null}>
+        <a
+          href="#results"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[3000] focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:shadow"
         >
-          <FilterPanel filters={filters} regions={regions} onChange={onChange} onResetAll={resetAll} />
-        </aside>
-
-        <main className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-4 py-2">
-            <div className="text-sm">
-              <b className="text-indigo-700">{items.length.toLocaleString("ko-KR")}</b>개 단지
-              {loading && <span className="ml-2 text-xs text-gray-400">검색 중…</span>}
-            </div>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="정렬"
-                className="rounded-md border border-gray-200 bg-white px-2 py-1 text-sm"
-                value={filters.sort}
-                onChange={(e) => onChange({ sort: e.target.value as SortKey })}
+          결과 목록으로 건너뛰기
+        </a>
+        <header className="flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              ref={filterToggle}
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls="filter-panel"
+              className="min-h-9 shrink-0 whitespace-nowrap rounded-md border border-gray-300 px-2.5 text-sm font-medium lg:hidden"
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              필터{activeGroups.length ? ` ${activeGroups.length}` : ""}
+            </button>
+            <h1 className="truncate text-base font-bold tracking-tight [word-break:keep-all] sm:text-lg">
+              수도권 아파트 <span className="text-indigo-600">단지 탐색</span>
+            </h1>
+            {meta && (
+              <span
+                className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  isSample ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"
+                }`}
+                title={`적재: ${meta.ingested_at ?? "-"}`}
               >
-                {SORTS.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <label className="flex items-center gap-1 text-xs text-gray-600">
-                <input type="checkbox" checked={showStations} onChange={(e) => setShowStations(e.target.checked)} />
-                역 표시
-              </label>
-              <div className="flex overflow-hidden rounded-md border border-gray-200 text-sm">
+                {isSample ? "샘플 데이터" : "공공데이터 API"}
+                <span className="hidden sm:inline">
+                  {" "}
+                  · 단지 {Number(meta.complex_count ?? 0).toLocaleString("ko-KR")} · 거래{" "}
+                  {Number(meta.trade_count ?? 0).toLocaleString("ko-KR")}건 · 호가{" "}
+                  {Number(meta.listing_count ?? 0).toLocaleString("ko-KR")}건
+                </span>
+              </span>
+            )}
+          </div>
+          <div className="hidden text-xs text-gray-500 xl:block">
+            국토교통부 실거래가 · K-apt 단지정보 · 호가 {meta?.listing_sources?.includes("sample") ? "(샘플)" : meta?.listing_sources || "-"}
+          </div>
+        </header>
+
+        <div className="relative flex min-h-0 flex-1">
+          {drawerModal && <div className="absolute inset-0 z-[1400] bg-black/30" onClick={closeFilters} aria-hidden />}
+          <aside
+            id="filter-panel"
+            role={drawerModal ? "dialog" : undefined}
+            aria-modal={drawerModal || undefined}
+            aria-label="필터"
+            className={`${
+              filtersOpen ? "absolute inset-y-0 left-0 z-[1500] flex shadow-xl" : "hidden"
+            } w-[88vw] max-w-sm shrink-0 flex-col border-r border-gray-200 bg-white lg:static lg:flex lg:w-80 lg:shadow-none`}
+          >
+            <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2 lg:hidden">
+              <h2 className="font-bold">필터</h2>
+              <button
+                ref={drawerClose}
+                type="button"
+                onClick={closeFilters}
+                aria-label="필터 닫기"
+                className="min-h-10 min-w-10 rounded-md text-lg text-gray-600 hover:bg-gray-100"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <FilterPanel filters={filters} regions={regions} onChange={onChange} onResetAll={resetAll} />
+            </div>
+            <div className="border-t border-gray-200 bg-white p-3 lg:hidden">
+              <button
+                type="button"
+                onClick={closeFilters}
+                className="min-h-11 w-full rounded-md bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                {loading ? "검색 중…" : `${countText}개 단지 보기`}
+              </button>
+            </div>
+          </aside>
+
+          <main className="flex min-w-0 flex-1 flex-col">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-gray-200 bg-white px-3 py-2 sm:px-4">
+              <div className="order-1 whitespace-nowrap text-sm sm:mr-auto" role="status" aria-live="polite">
+                <b className="text-indigo-700">{countText}</b>개 단지
+                {loading && !initialLoading && <span className="ml-2 text-xs text-gray-500">검색 중…</span>}
+              </div>
+              <div className="order-3 flex w-full items-center gap-2 sm:order-2 sm:w-auto">
+                <select
+                  aria-label="정렬"
+                  className="min-h-9 min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 text-base sm:max-w-[13rem] sm:flex-none sm:text-sm"
+                  value={filters.sort}
+                  onChange={(e) => onChange({ sort: e.target.value as SortKey })}
+                >
+                  {SORTS.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                {mapVisible && (
+                  <label className="flex min-h-9 items-center gap-1 whitespace-nowrap text-xs text-gray-700">
+                    <input type="checkbox" checked={showStations} onChange={(e) => setShowStations(e.target.checked)} />
+                    지하철역 표시
+                  </label>
+                )}
+              </div>
+              <div className="order-2 flex overflow-hidden rounded-md border border-gray-300 text-sm sm:order-3" role="group" aria-label="보기 방식">
                 {(
                   [
                     ["split", "목록+지도"],
                     ["list", "목록"],
                     ["map", "지도"],
                   ] as [View, string][]
-                ).map(([v, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => setView(v)}
-                    className={`px-2.5 py-1 ${view === v ? "bg-indigo-600 text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                ).map(([v, label]) => {
+                  // 휴대폰에서는 목록+지도를 동시에 띄우지 않으므로 목록/지도 두 개만 보여줍니다.
+                  if (!isDesktop && v === "split") return null;
+                  const active = view === v || (!isDesktop && v === "list" && view === "split");
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setView(v)}
+                      className={`min-h-9 whitespace-nowrap px-2.5 ${active ? "bg-indigo-600 text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          </div>
 
-          <div className="flex min-h-0 flex-1">
-            {view !== "map" && (
-              <section
-                className={`${view === "split" ? "w-full md:w-[420px] md:shrink-0 md:border-r" : "flex-1"} overflow-y-auto border-gray-200 bg-white`}
-              >
-                <ComplexList items={items} selectedId={selectedId} onSelect={setSelectedId} onOpenDetail={setDetailId} />
-              </section>
-            )}
-            {view !== "list" && (
-              <section className={`${view === "split" ? "hidden md:block" : "block"} relative min-w-0 flex-1`}>
+            <div className="flex min-h-0 flex-1">
+              {view !== "map" && (
+                <section
+                  id="results"
+                  tabIndex={-1}
+                  aria-label="검색 결과"
+                  className={`${view === "split" ? "w-full md:w-[420px] md:shrink-0 md:border-r" : "flex-1"} overflow-y-auto border-gray-200 bg-white`}
+                >
+                  <ComplexList
+                    items={items}
+                    selectedId={selectedId}
+                    loading={initialLoading}
+                    error={error}
+                    onRetry={retry}
+                    empty={emptyState}
+                    mapVisible={mapVisible}
+                    onSelect={setSelectedId}
+                    onOpenDetail={openDetail}
+                  />
+                </section>
+              )}
+              {/* 지도는 보기 전환 중에도 마운트해 두어 위치·줌을 유지합니다. 숨김 해제 시 ComplexMap이 invalidateSize를 호출합니다. */}
+              <section className={`${mapVisible ? "block" : "hidden"} relative min-w-0 flex-1`} aria-label="지도">
                 <ComplexMap
                   items={items}
                   selectedId={selectedId}
                   showStations={showStations}
+                  loading={loading}
                   onSelect={setSelectedId}
-                  onOpenDetail={setDetailId}
+                  onOpenDetail={openDetail}
                 />
+                {error && view === "map" && (
+                  <div className="absolute inset-x-0 top-3 z-[1000] mx-auto w-fit rounded-md bg-white px-3 py-2 text-sm text-gray-700 shadow" role="alert">
+                    데이터를 불러오지 못했습니다.{" "}
+                    <button type="button" onClick={retry} className="font-semibold text-indigo-700 underline">
+                      다시 시도
+                    </button>
+                  </div>
+                )}
               </section>
-            )}
-          </div>
-        </main>
+            </div>
+          </main>
+        </div>
       </div>
 
       {detailId != null && <ComplexDetail id={detailId} onClose={closeDetail} />}
-    </div>
+    </>
   );
 }

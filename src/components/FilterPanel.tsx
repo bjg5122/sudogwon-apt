@@ -1,9 +1,9 @@
 "use client";
 
-import { toPyeong } from "@/lib/format";
+import { toPyeongType, walkMinutes } from "@/lib/format";
 import { parseRegions } from "@/lib/regions";
 import RegionPicker from "./RegionPicker";
-import { FILTER_GROUPS, groupActive, groupReset, type FilterState, type Region } from "./types";
+import { FILTER_GROUPS, filterIssues, groupActive, groupReset, type FilterIssue, type FilterState, type Region } from "./types";
 
 type Props = {
   filters: FilterState;
@@ -29,10 +29,10 @@ const GAP_PRESETS: Range[] = [
 ];
 
 const AREA_PRESETS: Range[] = [
-  { label: "~60㎡ (~25평형)", min: "", max: "60" },
-  { label: "60~85㎡ (25~34평형)", min: "60", max: "85" },
-  { label: "85~135㎡ (35~50평형)", min: "85", max: "135" },
-  { label: "135㎡~ (50평형~)", min: "135", max: "" },
+  { label: `~60㎡ (~${toPyeongType(60)}평형)`, min: "", max: "60" },
+  { label: `60~85㎡ (${toPyeongType(60)}~${toPyeongType(85)}평형)`, min: "60", max: "85" },
+  { label: `85~135㎡ (${toPyeongType(85)}~${toPyeongType(135)}평형)`, min: "85", max: "135" },
+  { label: `135㎡~ (${toPyeongType(135)}평형~)`, min: "135", max: "" },
 ];
 
 const HOUSEHOLD_PRESETS: Range[] = [
@@ -53,10 +53,11 @@ const YEAR_PRESETS: Range[] = [
 
 const STATION_PRESETS = [
   { label: "무관", value: "" },
-  { label: "500m (도보 7분)", value: "500" },
-  { label: "1km (도보 15분)", value: "1000" },
-  { label: "1.5km", value: "1500" },
+  ...[500, 1000, 1500].map((m) => ({ label: `${m.toLocaleString("ko-KR")}m · 도보 ${walkMinutes(m)}분`, value: String(m) })),
 ];
+
+const INPUT_CLS =
+  "w-full rounded-md border px-2 py-1.5 text-base sm:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300";
 
 const MONTH_PRESETS = ["3", "6", "12", "24"];
 
@@ -65,23 +66,27 @@ function Section({
   hint,
   active,
   onReset,
+  issues,
+  onChange,
   children,
 }: {
   title: string;
   hint?: string;
   active?: boolean;
   onReset?: () => void;
+  issues?: FilterIssue[];
+  onChange?: (patch: Partial<FilterState>) => void;
   children: React.ReactNode;
 }) {
   return (
-    <section className="border-b border-gray-100 px-4 py-4">
+    <section className="border-b border-gray-100 px-4 py-4" aria-label={title}>
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
           {title}
           {active && <span className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-600" aria-label="적용됨" />}
         </h3>
         <div className="flex items-baseline gap-2">
-          {hint && <span className="text-xs text-gray-400">{hint}</span>}
+          {hint && <span className="text-xs text-gray-500">{hint}</span>}
           {onReset && (
             <button
               type="button"
@@ -96,6 +101,24 @@ function Section({
         </div>
       </div>
       {children}
+      {issues && issues.length > 0 && (
+        <ul className="mt-2 space-y-1" role="alert">
+          {issues.map((i) => (
+            <li key={i.key + i.message} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-rose-50 px-2 py-1.5 text-xs text-rose-700">
+              <span>{i.message}</span>
+              {i.fix && onChange && (
+                <button
+                  type="button"
+                  onClick={() => onChange(i.fix!)}
+                  className="rounded border border-rose-200 bg-white px-1.5 py-0.5 font-medium text-rose-700 hover:bg-rose-100"
+                >
+                  {i.fixLabel}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -105,7 +128,8 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
     <button
       type="button"
       onClick={onClick}
-      className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition ${
+      aria-pressed={active}
+      className={`min-h-9 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition lg:min-h-0 ${
         active
           ? "border-indigo-600 bg-indigo-600 text-white"
           : "border-gray-200 bg-white text-gray-700 hover:border-indigo-300 hover:text-indigo-700"
@@ -117,31 +141,54 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 }
 
 function RangeInputs({
+  label,
   min,
   max,
   unit,
   step,
   onMin,
   onMax,
+  invalid,
   placeholderMin = "최소",
   placeholderMax = "최대",
 }: {
+  label: string;
   min: string;
   max: string;
   unit: string;
   step?: string;
   onMin: (v: string) => void;
   onMax: (v: string) => void;
+  invalid?: { min?: boolean; max?: boolean };
   placeholderMin?: string;
   placeholderMax?: string;
 }) {
-  const cls =
-    "w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
+  const cls = (bad?: boolean) => `${INPUT_CLS} ${bad ? "border-rose-400 bg-rose-50/40" : "border-gray-300 focus:border-indigo-500"}`;
   return (
     <div className="mt-2 flex items-center gap-1.5 text-sm text-gray-500">
-      <input type="number" inputMode="decimal" step={step} value={min} placeholder={placeholderMin} onChange={(e) => onMin(e.target.value)} className={cls} />
-      <span>~</span>
-      <input type="number" inputMode="decimal" step={step} value={max} placeholder={placeholderMax} onChange={(e) => onMax(e.target.value)} className={cls} />
+      <input
+        type="number"
+        inputMode="decimal"
+        step={step}
+        value={min}
+        placeholder={placeholderMin}
+        aria-label={`${label} 최소 (${unit})`}
+        aria-invalid={invalid?.min || undefined}
+        onChange={(e) => onMin(e.target.value)}
+        className={cls(invalid?.min)}
+      />
+      <span aria-hidden>~</span>
+      <input
+        type="number"
+        inputMode="decimal"
+        step={step}
+        value={max}
+        placeholder={placeholderMax}
+        aria-label={`${label} 최대 (${unit})`}
+        aria-invalid={invalid?.max || undefined}
+        onChange={(e) => onMax(e.target.value)}
+        className={cls(invalid?.max)}
+      />
       <span className="shrink-0">{unit}</span>
     </div>
   );
@@ -178,9 +225,15 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
   );
   const activeGroups = FILTER_GROUPS.filter((g) => groups[g.id].active);
   const regionCount = parseRegions(f.regions).length;
+  const issues = filterIssues(f);
+  const sectionProps = (id: string) => ({ ...groups[id], issues: issues.filter((i) => i.group === id), onChange });
+  const bad = (minKey: keyof FilterState, maxKey: keyof FilterState) => ({
+    min: issues.some((i) => i.key === minKey),
+    max: issues.some((i) => i.key === maxKey || (i.key === minKey && i.fix && maxKey in i.fix)),
+  });
   const areaHint =
     f.areaMin || f.areaMax
-      ? `전용 ${f.areaMin ? toPyeong(Number(f.areaMin)).toFixed(0) : "0"}~${f.areaMax ? toPyeong(Number(f.areaMax)).toFixed(0) : "∞"}평`
+      ? `약 ${f.areaMin ? toPyeongType(Number(f.areaMin)) : 0}~${f.areaMax ? `${toPyeongType(Number(f.areaMax))}` : "∞"}평형`
       : "전용면적 기준";
 
   return (
@@ -217,20 +270,21 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
         )}
       </div>
 
-      <Section title="지역" {...groups.region}>
+      <Section title="지역" {...sectionProps("region")}>
         <RegionPicker value={f.regions} regions={regions} onChange={(v) => onChange({ regions: v })} />
         <div className="mt-2">
           <input
             type="search"
             placeholder="단지명 검색"
+            aria-label="단지명 검색"
             value={f.q}
             onChange={(e) => onChange({ q: e.target.value })}
-            className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500"
+            className={`${INPUT_CLS} border-gray-300 focus:border-indigo-500`}
           />
         </div>
       </Section>
 
-      <Section title="실거래가" hint="매매, 해제거래 제외" {...groups.trade}>
+      <Section title="실거래가" hint="매매 기준 · 해제(취소) 거래 제외" {...sectionProps("trade")}>
         <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500">
           <span className="w-14 shrink-0">최근</span>
           {MONTH_PRESETS.map((m) => (
@@ -249,15 +303,15 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
           </Chip>
         </div>
         <Presets presets={PRICE_PRESETS} min={f.priceMin} max={f.priceMax} onPick={(r) => onChange({ priceMin: r.min, priceMax: r.max })} />
-        <RangeInputs min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
+        <RangeInputs label="실거래가" invalid={bad("priceMin", "priceMax")} min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
       </Section>
 
-      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준" {...groups.ask}>
+      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준" {...sectionProps("ask")}>
         <Presets presets={PRICE_PRESETS} min={f.askMin} max={f.askMax} onPick={(r) => onChange({ askMin: r.min, askMax: r.max })} />
-        <RangeInputs min={f.askMin} max={f.askMax} unit="억" step="0.5" onMin={(v) => onChange({ askMin: v })} onMax={(v) => onChange({ askMax: v })} />
+        <RangeInputs label="호가" invalid={bad("askMin", "askMax")} min={f.askMin} max={f.askMax} unit="억" step="0.5" onMin={(v) => onChange({ askMin: v })} onMax={(v) => onChange({ askMax: v })} />
       </Section>
 
-      <Section title="실거래 대비 호가 괴리" {...groups.gap}>
+      <Section title="실거래 대비 호가 괴리" {...sectionProps("gap")}>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
           {GAP_PRESETS.map((p) => {
             const active = f.gapMin === p.min && f.gapMax === p.max;
@@ -268,31 +322,32 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
             );
           })}
         </div>
-        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
           괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 호가 범위·평형 조건이 함께 적용되며,
           이 항목을 초기화하면 괴리를 계산할 수 없는 단지(호가 또는 실거래 없음)도 다시 포함됩니다.
         </p>
       </Section>
 
-      <Section title="평형 / 전용면적" hint={areaHint} {...groups.area}>
+      <Section title="평형 / 전용면적" hint={areaHint} {...sectionProps("area")}>
         <Presets presets={AREA_PRESETS} min={f.areaMin} max={f.areaMax} onPick={(r) => onChange({ areaMin: r.min, areaMax: r.max })} />
-        <RangeInputs min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
-        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
-          면적 조건을 주면 해당 면적 거래만으로 가격을 집계합니다. 평형은 공급면적 기준 대략값입니다.
+        <RangeInputs label="전용면적" invalid={bad("areaMin", "areaMax")} min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
+        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
+          면적 조건을 주면 해당 면적 거래만으로 가격을 집계합니다. 입력은 전용면적(㎡)이고, 평형은 전용률 75%를 가정한 공급면적
+          기준 대략값입니다.
         </p>
       </Section>
 
-      <Section title="세대수" {...groups.households}>
+      <Section title="세대수" {...sectionProps("households")}>
         <Presets presets={HOUSEHOLD_PRESETS} min={f.householdsMin} max={f.householdsMax} onPick={(r) => onChange({ householdsMin: r.min, householdsMax: r.max })} />
-        <RangeInputs min={f.householdsMin} max={f.householdsMax} unit="세대" onMin={(v) => onChange({ householdsMin: v })} onMax={(v) => onChange({ householdsMax: v })} />
+        <RangeInputs label="세대수" invalid={bad("householdsMin", "householdsMax")} min={f.householdsMin} max={f.householdsMax} unit="세대" onMin={(v) => onChange({ householdsMin: v })} onMax={(v) => onChange({ householdsMax: v })} />
       </Section>
 
-      <Section title="준공연도" {...groups.year}>
+      <Section title="준공연도" {...sectionProps("year")}>
         <Presets presets={YEAR_PRESETS} min={f.yearMin} max={f.yearMax} onPick={(r) => onChange({ yearMin: r.min, yearMax: r.max })} />
-        <RangeInputs min={f.yearMin} max={f.yearMax} unit="년" placeholderMin="1970" placeholderMax={String(thisYear)} onMin={(v) => onChange({ yearMin: v })} onMax={(v) => onChange({ yearMax: v })} />
+        <RangeInputs label="준공연도" invalid={bad("yearMin", "yearMax")} min={f.yearMin} max={f.yearMax} unit="년" placeholderMin="1970" placeholderMax={String(thisYear)} onMin={(v) => onChange({ yearMin: v })} onMax={(v) => onChange({ yearMax: v })} />
       </Section>
 
-      <Section title="가장 가까운 지하철역까지" hint="직선거리" {...groups.station}>
+      <Section title="가장 가까운 지하철역까지" hint="직선거리" {...sectionProps("station")}>
         <div className="flex flex-wrap gap-1.5">
           {STATION_PRESETS.map((p) => (
             <Chip key={p.label} active={f.stationMax === p.value} onClick={() => onChange({ stationMax: p.value })}>
@@ -303,10 +358,14 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
         <div className="mt-2 flex items-center gap-1.5 text-sm text-gray-500">
           <input
             type="number"
+            inputMode="numeric"
+            step="100"
             value={f.stationMax}
-            placeholder="직접 입력"
+            placeholder="직접 입력 (예: 800)"
+            aria-label="가장 가까운 지하철역까지 최대 거리 (m)"
+            aria-invalid={issues.some((i) => i.key === "stationMax") || undefined}
             onChange={(e) => onChange({ stationMax: e.target.value })}
-            className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-500"
+            className={`${INPUT_CLS} ${issues.some((i) => i.key === "stationMax") ? "border-rose-400 bg-rose-50/40" : "border-gray-300 focus:border-indigo-500"}`}
           />
           <span className="shrink-0">m 이내</span>
         </div>
