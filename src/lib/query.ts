@@ -250,7 +250,7 @@ export function getComplexDetail(id: number) {
     .all(id) as { deal_date: string; price: number; area: number; floor: number | null }[];
   const byArea = db
     .prepare(
-      `SELECT ROUND(area, 0) AS area, COUNT(*) AS count, AVG(price) AS avg_price, MAX(deal_date) AS latest_date
+      `SELECT ROUND(MAX(area), 1) AS area, COUNT(*) AS count, AVG(price) AS avg_price, MAX(deal_date) AS latest_date
        FROM trades WHERE complex_id = ? AND deal_date >= ? GROUP BY ROUND(area, 0) ORDER BY area`,
     )
     .all(id, sinceDate(12)) as { area: number; count: number; avg_price: number; latest_date: string }[];
@@ -262,17 +262,18 @@ export function getComplexDetail(id: number) {
   const askByArea = db
     .prepare(
       `WITH l AS (
-         SELECT ROUND(area, 0) AS area, COUNT(*) AS count, MIN(asking_price) AS min_ask, MAX(asking_price) AS max_ask
+         SELECT ROUND(area, 0) AS a, ROUND(MAX(area), 1) AS area, COUNT(*) AS count, MIN(asking_price) AS min_ask,
+           MAX(asking_price) AS max_ask
          FROM listings WHERE complex_id = @id GROUP BY ROUND(area, 0)
        ),
        t AS (
-         SELECT ROUND(area, 0) AS area, AVG(price) AS recent_price FROM (
+         SELECT ROUND(area, 0) AS a, AVG(price) AS recent_price FROM (
            SELECT area, price, ROW_NUMBER() OVER (PARTITION BY ROUND(area, 0) ORDER BY deal_date DESC, id DESC) AS rn
            FROM trades WHERE complex_id = @id
          ) WHERE rn <= 3 GROUP BY ROUND(area, 0)
        )
-       SELECT l.*, t.recent_price, (l.min_ask * 1.0 / t.recent_price - 1) * 100 AS gap_pct
-       FROM l LEFT JOIN t ON t.area = l.area ORDER BY l.area`,
+       SELECT l.area, l.count, l.min_ask, l.max_ask, t.recent_price, (l.min_ask * 1.0 / t.recent_price - 1) * 100 AS gap_pct
+       FROM l LEFT JOIN t ON t.a = l.a ORDER BY l.area`,
     )
     .all({ id }) as {
     area: number;
