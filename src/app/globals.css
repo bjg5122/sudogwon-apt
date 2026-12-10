@@ -40,6 +40,21 @@ body {
   border-top-color: inherit;
 }
 
+.price-marker > div > small {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+  margin-right: 3px;
+}
+
+.price-marker.over-budget > div {
+  opacity: 0.45;
+}
+
+.price-marker.over-budget.selected > div {
+  opacity: 1;
+}
+
 .price-marker.selected > div {
   outline: 3px solid #111827;
   z-index: 1000;

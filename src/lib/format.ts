@@ -48,6 +48,22 @@ export function formatArea(m2: number | null | undefined, withPrefix = false) {
   return `${withPrefix ? "전용 " : ""}${formatM2(m2)} (${toPyeongType(m2)}평형)`;
 }
 
+/** 평형 타입(전용면적 정수부) 표기: "84㎡" */
+export const formatType = (t: number | null | undefined) => (t == null ? "-" : `${t}㎡`);
+
+/** 금액 차이의 크기만: "0.4억" / "3,500만" */
+export function formatDiff(manwon: number) {
+  const v = Math.abs(manwon);
+  if (v >= 10000) return `${(v / 10000).toFixed(1).replace(/\.0$/, "")}억`;
+  return `${(Math.round(v / 100) * 100).toLocaleString("ko-KR")}만`;
+}
+
+/** 가격 − 예산. 음수면 예산 안(여유), 양수면 초과 */
+export function budgetDiffLabel(price: number, budget: number) {
+  const d = price - budget;
+  return d <= 0 ? { text: `${formatDiff(d)} 여유`, over: false } : { text: `${formatDiff(d)} 초과`, over: true };
+}
+
 export const walkMinutes = (m: number) => Math.max(1, Math.round(m / 67));
 
 export function formatDistance(m: number | null | undefined) {
@@ -57,6 +73,13 @@ export function formatDistance(m: number | null | undefined) {
 
 export function formatDate(d: string | null | undefined) {
   return d ? d.replaceAll("-", ".") : "-";
+}
+
+/** 대표 평형 가격의 근거: "최근 5건 중위" / "1건" / "기간 평균(7건)" */
+export function priceBasisLabel(n: number, basis: "recent" | "avg") {
+  if (n <= 0) return "";
+  if (basis === "avg") return `기간 평균 ${n}건`;
+  return n === 1 ? "최근 1건" : `최근 ${n}건 중위`;
 }
 
 /** 전용 3.3㎡당 가격 구간별 색상 (만원 기준). 마커의 흰 글자 대비를 위해 700 계열을 씁니다. */

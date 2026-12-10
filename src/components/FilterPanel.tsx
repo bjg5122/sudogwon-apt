@@ -1,6 +1,7 @@
 "use client";
 
 import { toPyeongType, walkMinutes } from "@/lib/format";
+import { RECENT_N } from "@/lib/area";
 import { parseRegions } from "@/lib/regions";
 import RegionPicker from "./RegionPicker";
 import { FILTER_GROUPS, filterIssues, groupActive, groupReset, type FilterIssue, type FilterState, type Region } from "./types";
@@ -29,11 +30,12 @@ const GAP_PRESETS: Range[] = [
 ];
 
 const AREA_PRESETS: Range[] = [
-  { label: `~60㎡ (~${toPyeongType(60)}평형)`, min: "", max: "60" },
-  { label: `60~85㎡ (${toPyeongType(60)}~${toPyeongType(85)}평형)`, min: "60", max: "85" },
-  { label: `85~135㎡ (${toPyeongType(85)}~${toPyeongType(135)}평형)`, min: "85", max: "135" },
-  { label: `135㎡~ (${toPyeongType(135)}평형~)`, min: "135", max: "" },
+  { label: `59㎡대 · ~${toPyeongType(60)}평형`, min: "", max: "60" },
+  { label: `84㎡대 · ${toPyeongType(60)}~${toPyeongType(85)}평형`, min: "60", max: "85" },
+  { label: `85~135㎡ · ${toPyeongType(85)}~${toPyeongType(135)}평형`, min: "85", max: "135" },
+  { label: `135㎡~ · ${toPyeongType(135)}평형~`, min: "135", max: "" },
 ];
+const AREA_84 = AREA_PRESETS[1];
 
 const HOUSEHOLD_PRESETS: Range[] = [
   { label: "300+", min: "300", max: "" },
@@ -236,6 +238,20 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
       ? `약 ${f.areaMin ? toPyeongType(Number(f.areaMin)) : 0}~${f.areaMax ? `${toPyeongType(Number(f.areaMax))}` : "∞"}평형`
       : "전용면적 기준";
 
+  const areaSet = f.areaMin !== "" || f.areaMax !== "";
+  const mixedNote = !areaSet && (
+    <p className="mt-2 flex flex-wrap items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+      평형 미선택: 단지별 대표 평형(84㎡ 근처) 가격으로 비교합니다.
+      <button
+        type="button"
+        onClick={() => onChange({ areaMin: AREA_84.min, areaMax: AREA_84.max })}
+        className="rounded border border-amber-300 bg-white px-1.5 py-0.5 font-medium hover:bg-amber-100"
+      >
+        84㎡대로 고정
+      </button>
+    </p>
+  );
+
   return (
     <div className="text-gray-800">
       <div className="sticky top-0 z-10 border-b border-gray-100 bg-white/95 px-4 py-2.5 backdrop-blur">
@@ -284,7 +300,17 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
         </div>
       </Section>
 
-      <Section title="실거래가" hint="매매 기준 · 해제(취소) 거래 제외" {...sectionProps("trade")}>
+      <Section title="평형 (가격 기준)" hint={areaHint} {...sectionProps("area")}>
+        <Presets presets={AREA_PRESETS} min={f.areaMin} max={f.areaMax} onPick={(r) => onChange({ areaMin: r.min, areaMax: r.max })} />
+        <RangeInputs label="전용면적" invalid={bad("areaMin", "areaMax")} min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
+        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
+          가격·호가·괴리·정렬·가격 필터는 단지마다 <b className="font-semibold text-gray-700">대표 평형 하나</b>로 계산합니다. 대표
+          평형은 {areaSet ? "이 범위 안에서" : "전체 평형 중"} 전용 84㎡에 가장 가까운 평형이고, 카드에 &lsquo;84㎡ 기준&rsquo;처럼
+          표시됩니다. 평형은 전용률 75%를 가정한 공급면적 기준 대략값입니다.
+        </p>
+      </Section>
+
+      <Section title="실거래가" hint="대표 평형 · 해제 거래 제외" {...sectionProps("trade")}>
         <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500">
           <span className="w-14 shrink-0">최근</span>
           {MONTH_PRESETS.map((m) => (
@@ -295,8 +321,8 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
         </div>
         <div className="mb-3 flex items-center gap-1.5 text-xs text-gray-500">
           <span className="w-14 shrink-0">가격 기준</span>
-          <Chip active={f.priceBasis === "latest"} onClick={() => onChange({ priceBasis: "latest" })}>
-            최근 거래가
+          <Chip active={f.priceBasis === "recent"} onClick={() => onChange({ priceBasis: "recent" })}>
+            최근 {RECENT_N}건 중위
           </Chip>
           <Chip active={f.priceBasis === "avg"} onClick={() => onChange({ priceBasis: "avg" })}>
             기간 평균
@@ -304,11 +330,13 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
         </div>
         <Presets presets={PRICE_PRESETS} min={f.priceMin} max={f.priceMax} onPick={(r) => onChange({ priceMin: r.min, priceMax: r.max })} />
         <RangeInputs label="실거래가" invalid={bad("priceMin", "priceMax")} min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
+        {(f.priceMin || f.priceMax) && mixedNote}
       </Section>
 
-      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준" {...sectionProps("ask")}>
+      <Section title="호가 (매매 매물)" hint="대표 평형 매물 기준" {...sectionProps("ask")}>
         <Presets presets={PRICE_PRESETS} min={f.askMin} max={f.askMax} onPick={(r) => onChange({ askMin: r.min, askMax: r.max })} />
         <RangeInputs label="호가" invalid={bad("askMin", "askMax")} min={f.askMin} max={f.askMax} unit="억" step="0.5" onMin={(v) => onChange({ askMin: v })} onMax={(v) => onChange({ askMax: v })} />
+        {(f.askMin || f.askMax) && mixedNote}
       </Section>
 
       <Section title="실거래 대비 호가 괴리" {...sectionProps("gap")}>
@@ -323,17 +351,8 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
           })}
         </div>
         <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
-          괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 호가 범위·평형 조건이 함께 적용되며,
+          괴리 = 대표 평형 최저 호가 ÷ 같은 평형 최근 {RECENT_N}건 거래 중위가 − 1. 호가 범위·평형 조건이 함께 적용되며,
           이 항목을 초기화하면 괴리를 계산할 수 없는 단지(호가 또는 실거래 없음)도 다시 포함됩니다.
-        </p>
-      </Section>
-
-      <Section title="평형 / 전용면적" hint={areaHint} {...sectionProps("area")}>
-        <Presets presets={AREA_PRESETS} min={f.areaMin} max={f.areaMax} onPick={(r) => onChange({ areaMin: r.min, areaMax: r.max })} />
-        <RangeInputs label="전용면적" invalid={bad("areaMin", "areaMax")} min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
-        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
-          면적 조건을 주면 해당 면적 거래만으로 가격을 집계합니다. 입력은 전용면적(㎡)이고, 평형은 전용률 75%를 가정한 공급면적
-          기준 대략값입니다.
         </p>
       </Section>
 
