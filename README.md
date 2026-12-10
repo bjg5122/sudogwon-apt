@@ -33,9 +33,12 @@ npm run dev            # http://localhost:3000
 ## 실제 데이터 적재
 
 1. [공공데이터포털](https://www.data.go.kr)에서 다음 API를 **활용신청** (개발계정은 보통 자동승인, 일일 트래픽 제한 있음)
-   - 국토교통부_아파트 매매 실거래가 자료 (`RTMSDataSvcAptTrade`)
-   - 국토교통부_공동주택 단지 목록제공 서비스 (`AptListService3`)
-   - 국토교통부_공동주택 기본 정보제공 서비스 (`AptBasisInfoServiceV4`)
+   - [국토교통부_아파트 매매 실거래가 자료](https://www.data.go.kr/data/15126469/openapi.do) (`RTMSDataSvcAptTrade`)
+   - [국토교통부_공동주택 단지 목록제공 서비스](https://www.data.go.kr/data/15057332/openapi.do) (`AptListService4`)
+   - [국토교통부_공동주택 기본 정보제공 서비스](https://www.data.go.kr/data/15058453/openapi.do) (`AptBasisInfoServiceV5`)
+
+   이전 버전(`AptListService3`, `AptBasisInfoServiceV4`)은 폐기되어 `NO_OPENAPI_SERVICE_ERROR` 를 반환합니다.
+   마이페이지 활용신청 목록에서 새 버전이 승인되어 있는지 확인하세요.
 2. [카카오 디벨로퍼스](https://developers.kakao.com)에서 앱 생성 후 **REST API 키** 발급 (주소 → 좌표 변환)
 3. `.env.example` 을 `.env` 로 복사해 키 입력 후 실행
 
