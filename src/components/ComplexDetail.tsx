@@ -83,7 +83,17 @@ function PriceChart({ trades }: { trades: Detail["trades"] }) {
   );
 }
 
-export default function ComplexDetail({ id, onClose }: { id: number; onClose: () => void }) {
+export default function ComplexDetail({
+  id,
+  onClose,
+  favorite,
+  onToggleFavorite,
+}: {
+  id: number;
+  onClose: () => void;
+  favorite: boolean;
+  onToggleFavorite: () => void;
+}) {
   const [data, setData] = useState<{ id: number; detail: Detail | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -142,6 +152,19 @@ export default function ComplexDetail({ id, onClose }: { id: number; onClose: ()
             {c?.name ?? (loaded ? "단지 정보 없음" : "불러오는 중…")}
           </h2>
           <div className="flex shrink-0 items-center gap-1">
+            {c && (
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                aria-pressed={favorite}
+                aria-label={favorite ? "관심단지 해제" : "관심단지 저장"}
+                className={`min-h-9 min-w-9 rounded-md border text-base ${
+                  favorite ? "border-amber-300 bg-amber-50 text-amber-500" : "border-gray-200 text-gray-400 hover:text-amber-500"
+                }`}
+              >
+                {favorite ? "★" : "☆"}
+              </button>
+            )}
             {c && (
               <button
                 type="button"

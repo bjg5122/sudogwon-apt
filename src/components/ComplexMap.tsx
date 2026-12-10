@@ -5,7 +5,7 @@ import "leaflet/dist/leaflet.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { STATIONS } from "@/data/stations";
-import { formatAskRange, formatGap, formatPrice, formatPriceShort, PPP_LEGEND, pppColor } from "@/lib/format";
+import { budgetDiffLabel, formatAskRange, formatGap, formatPrice, formatPriceShort, formatType, PPP_LEGEND, pppColor } from "@/lib/format";
 import type { ComplexRow } from "./types";
 
 type Props = {
@@ -15,6 +15,7 @@ type Props = {
   loading: boolean;
   onSelect: (id: number) => void;
   onOpenDetail: (id: number) => void;
+  budget: number | null;
 };
 
 // 타일 서버는 환경변수로 교체 가능 (기본: OpenStreetMap, 키 불필요)
@@ -30,12 +31,13 @@ function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
-function priceIcon(c: ComplexRow, selected: boolean) {
-  const color = pppColor(c.avg_ppp);
-  const label = c.latest_price != null ? formatPriceShort(c.latest_price) : "거래없음";
+function priceIcon(c: ComplexRow, selected: boolean, overBudget: boolean) {
+  const color = pppColor(c.rep_ppp);
+  const label = c.rep_price != null ? formatPriceShort(c.rep_price) : "거래없음";
+  const type = c.rep_type != null ? `<small>${escapeHtml(formatType(c.rep_type))}</small>` : "";
   return L.divIcon({
-    className: `price-marker${selected ? " selected" : ""}`,
-    html: `<div style="background:${color};border-top-color:${color}">${escapeHtml(label)}</div>`,
+    className: `price-marker${selected ? " selected" : ""}${overBudget ? " over-budget" : ""}`,
+    html: `<div style="background:${color};border-top-color:${color}">${type}${escapeHtml(label)}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   });
@@ -53,7 +55,7 @@ type Cluster = { key: string; lat: number; lng: number; members: ComplexRow[] };
 function clusterIcon(cl: Cluster) {
   const n = cl.members.length;
   const size = n >= 30 ? 54 : n >= 10 ? 46 : 38;
-  const med = median(cl.members.map((c) => c.latest_price).filter((v): v is number => v != null));
+  const med = median(cl.members.map((c) => c.rep_price).filter((v): v is number => v != null));
   return L.divIcon({
     className: "cluster-marker",
     html: `<div style="width:${size}px;height:${size}px"><b>${n}</b><span>${med != null ? formatPriceShort(med) : "-"}</span></div>`,
@@ -204,22 +206,27 @@ function ClusterMarker({ cl }: { cl: Cluster }) {
 function ComplexMarker({
   c,
   selected,
+  budget,
   onSelect,
   onOpenDetail,
 }: {
   c: ComplexRow;
   selected: boolean;
+  budget: number | null;
   onSelect: (id: number) => void;
   onOpenDetail: (id: number) => void;
 }) {
   const ref = useRef<L.Marker>(null);
   const popupBody = useRef<HTMLDivElement>(null);
   const viaKeyboard = useRef(false);
-  const icon = useMemo(() => priceIcon(c, selected), [c, selected]);
+  const diff = budget != null && c.rep_price != null ? budgetDiffLabel(c.rep_price, budget) : null;
+  const overBudget = diff?.over ?? false;
+  const icon = useMemo(() => priceIcon(c, selected, overBudget), [c, selected, overBudget]);
+  const priceText = c.rep_price != null ? `${formatType(c.rep_type)} ${formatPrice(c.rep_price)}` : "기간 내 거래 없음";
   useEffect(() => {
     const el = ref.current?.getElement();
     if (!el) return;
-    el.setAttribute("aria-label", `${c.name}, 최근 거래 ${formatPrice(c.latest_price)}`);
+    el.setAttribute("aria-label", `${c.name}, ${priceText}`);
     el.setAttribute("aria-haspopup", "dialog");
   });
   useEffect(() => {
@@ -257,14 +264,14 @@ function ComplexMarker({
       <Tooltip direction="top" offset={[0, -26]}>
         <div className="text-xs">
           <div className="font-bold">{c.name}</div>
-          <div>최근 {formatPrice(c.latest_price)}</div>
+          <div>{priceText}</div>
         </div>
       </Tooltip>
       <Popup offset={[0, -22]} autoPanPadding={[24, 24]}>
         <div ref={popupBody} className="min-w-44 text-xs leading-relaxed">
           <div className="text-sm font-bold text-gray-900">{c.name}</div>
           <div className="text-gray-600">
-            최근 {formatPrice(c.latest_price)}
+            {priceText}
             {c.households ? ` · ${c.households.toLocaleString("ko-KR")}세대` : ""}
             {c.build_year ? ` · ${c.build_year}년` : ""}
           </div>
@@ -274,6 +281,7 @@ function ComplexMarker({
               {c.ask_gap_pct != null ? ` · 실거래 대비 ${formatGap(c.ask_gap_pct)}` : ""}
             </div>
           )}
+          {diff && <div className={`font-semibold ${diff.over ? "text-rose-700" : "text-emerald-700"}`}>예산 {diff.text}</div>}
           <button
             type="button"
             onClick={() => onOpenDetail(c.id)}
@@ -287,7 +295,7 @@ function ComplexMarker({
   );
 }
 
-function Markers({ items, selectedId, onSelect, onOpenDetail }: Omit<Props, "showStations" | "loading">) {
+function Markers({ items, selectedId, budget, onSelect, onOpenDetail }: Omit<Props, "showStations" | "loading">) {
   const { singles, clusters } = useClusters(items, selectedId);
   return (
     <>
@@ -295,13 +303,13 @@ function Markers({ items, selectedId, onSelect, onOpenDetail }: Omit<Props, "sho
         <ClusterMarker key={cl.key} cl={cl} />
       ))}
       {singles.map((c) => (
-        <ComplexMarker key={c.id} c={c} selected={c.id === selectedId} onSelect={onSelect} onOpenDetail={onOpenDetail} />
+        <ComplexMarker key={c.id} c={c} selected={c.id === selectedId} budget={budget} onSelect={onSelect} onOpenDetail={onOpenDetail} />
       ))}
     </>
   );
 }
 
-export default function ComplexMap({ items, selectedId, showStations, loading, onSelect, onOpenDetail }: Props) {
+export default function ComplexMap({ items, selectedId, showStations, loading, budget, onSelect, onOpenDetail }: Props) {
   const mapped = useMemo(() => items.filter((c) => c.lat != null && c.lng != null), [items]);
   const selected = mapped.find((c) => c.id === selectedId);
   const [userMoved, setUserMoved] = useState(false);
@@ -327,7 +335,7 @@ export default function ComplexMap({ items, selectedId, showStations, loading, o
               </Tooltip>
             </CircleMarker>
           ))}
-        <Markers items={mapped} selectedId={selectedId} onSelect={onSelect} onOpenDetail={onOpenDetail} />
+        <Markers items={mapped} selectedId={selectedId} budget={budget} onSelect={onSelect} onOpenDetail={onOpenDetail} />
       </MapContainer>
       <details
         className="absolute bottom-6 left-3 z-[1000] max-w-[16rem] rounded-md bg-white/95 text-[11px] shadow"
@@ -337,9 +345,15 @@ export default function ComplexMap({ items, selectedId, showStations, loading, o
         <summary className="cursor-pointer px-2 py-1.5 font-bold text-gray-700">범례</summary>
         <div className="px-2 pb-2">
           <p className="mb-1 text-gray-600">
-            숫자 = 최근 거래가 · 색 = 전용 3.3㎡당 평균가
-            <br />
-            원 = 가까운 단지 묶음(개수 · 최근가 중앙값)
+            숫자 = 대표 평형(작은 글씨) 최근 거래 중위가
+            <br />색 = 대표 평형 전용 3.3㎡당 가격
+            <br />원 = 가까운 단지 묶음(개수 · 가격 중앙값)
+            {budget != null && (
+              <>
+                <br />
+                흐린 마커 = 예산 초과
+              </>
+            )}
           </p>
           <div className="flex flex-col gap-0.5">
             {PPP_LEGEND.map((l) => (
