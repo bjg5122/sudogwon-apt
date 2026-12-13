@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { MAX_COMPARE } from "@/lib/compare";
 import {
   budgetDiffLabel,
   formatAskRange,
@@ -242,7 +243,7 @@ export default function ComplexList({
                   disabled={!comparing && compareFull}
                   aria-pressed={comparing}
                   aria-label={`${c.name} 비교${comparing ? "에서 빼기" : "에 담기"}`}
-                  title={!comparing && compareFull ? "비교는 최대 3개까지" : undefined}
+                  title={!comparing && compareFull ? `비교는 최대 ${MAX_COMPARE}개까지` : undefined}
                   className={`min-h-9 rounded-md border px-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                     comparing ? "border-emerald-600 bg-emerald-600 text-white" : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
                   }`}

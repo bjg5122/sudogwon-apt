@@ -1,12 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { computeBudget, DEFAULT_BUDGET_INPUT, type BudgetInput } from "@/lib/budget";
+import { MAX_COMPARE, useCompareIds } from "@/lib/compare";
 import { formatPrice } from "@/lib/format";
 import { useStored } from "@/lib/useStored";
 import BudgetPanel from "./BudgetPanel";
-import CompareDrawer from "./CompareDrawer";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
 import FilterPanel from "./FilterPanel";
@@ -47,7 +48,6 @@ const SORTS: { value: SortKey; label: string }[] = [
 type Result = { query: string; items: ComplexRow[]; meta: Record<string, string> };
 
 const NO_IDS: number[] = [];
-const MAX_COMPARE = 3;
 const toEok = (manwon: number) => String(Math.floor(manwon / 1000) / 10);
 
 const DESKTOP_QUERY = "(min-width: 768px)";
@@ -109,9 +109,8 @@ export default function AptExplorer({
   const budget = budgetResult?.budget ?? null;
   const [favoriteIds, setFavoriteIds] = useStored<number[]>("sudogwon-apt:favorites", NO_IDS);
   const favorites = useMemo(() => new Set(favoriteIds), [favoriteIds]);
-  const [compareIds, setCompareIds] = useStored<number[]>("sudogwon-apt:compare", NO_IDS);
+  const { ids: compareIds, toggle: toggleCompare } = useCompareIds();
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [compareOpen, setCompareOpen] = useState(false);
   const [compareResult, setCompareResult] = useState<{ query: string; items: ComplexRow[] } | null>(null);
 
   const query = filtersToQuery(filters);
@@ -256,18 +255,8 @@ export default function AptExplorer({
     (id: number) => setFavoriteIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])),
     [setFavoriteIds],
   );
-  const toggleCompare = useCallback(
-    (id: number) =>
-      setCompareIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : ids.length >= MAX_COMPARE ? ids : [...ids, id])),
-    [setCompareIds],
-  );
   const compareItems = compareResult?.query === compareQuery ? compareResult.items : [];
   const compareNames = new Map([...items, ...compareItems].map((c) => [c.id, c.name]));
-  const closeCompare = useCallback(() => setCompareOpen(false), []);
-  const areaLabel =
-    filters.areaMin || filters.areaMax
-      ? `전용 ${filters.areaMin || 0}~${filters.areaMax || ""}㎡ 중 84㎡에 가까운 평형`
-      : "평형 미선택 → 84㎡에 가장 가까운 평형";
   const resetAll = useCallback(() => setFilters((f) => resetAllFilters(f)), []);
   const retry = useCallback(() => setReloadToken((t) => t + 1), []);
 
@@ -351,7 +340,7 @@ export default function AptExplorer({
 
   return (
     <>
-      <div className="flex h-dvh flex-col" inert={detailId != null || compareOpen}>
+      <div className="flex h-dvh flex-col" inert={detailId != null}>
         <a
           href="#results"
           className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[3000] focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:shadow"
@@ -555,7 +544,7 @@ export default function AptExplorer({
         </div>
       </div>
 
-      {compareIds.length > 0 && !compareOpen && (
+      {compareIds.length > 0 && (
         <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[1200] flex justify-center px-3" inert={detailId != null}>
           <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-white py-1.5 pr-1.5 pl-3 shadow-lg" role="region" aria-label="비교 목록">
             <span className="shrink-0 text-xs font-semibold text-emerald-700">비교 {compareIds.length}/{MAX_COMPARE}</span>
@@ -574,35 +563,14 @@ export default function AptExplorer({
                 </span>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setCompareOpen(true)}
-              className="min-h-9 shrink-0 rounded-full bg-emerald-600 px-3 text-xs font-semibold whitespace-nowrap text-white hover:bg-emerald-700"
+            <Link
+              href="/compare"
+              className="flex min-h-9 shrink-0 items-center rounded-full bg-emerald-600 px-3 text-xs font-semibold whitespace-nowrap text-white hover:bg-emerald-700"
             >
-              나란히 비교
-            </button>
+              비교 페이지로
+            </Link>
           </div>
         </div>
-      )}
-
-      {compareOpen && (
-        <CompareDrawer
-          ids={compareIds}
-          items={compareItems}
-          loading={compareResult?.query !== compareQuery}
-          budget={budget}
-          priceBasis={filters.priceBasis}
-          areaLabel={areaLabel}
-          onRemove={(id) => {
-            if (compareIds.length === 1) setCompareOpen(false);
-            toggleCompare(id);
-          }}
-          onOpenDetail={(id) => {
-            setCompareOpen(false);
-            openDetail(id);
-          }}
-          onClose={closeCompare}
-        />
       )}
 
       {detailId != null && (
