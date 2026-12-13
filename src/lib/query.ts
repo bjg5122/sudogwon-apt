@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { legacyRegion, parseRegions, type RegionToken } from "./regions";
 
 export type SortKey =
   | "price_desc"
@@ -13,9 +14,7 @@ export type SortKey =
   | "trades_desc";
 
 export type Filters = {
-  sido?: string;
-  sigungu?: string;
-  dong?: string;
+  regions: RegionToken[];
   q?: string;
   months: number;
   priceBasis: "latest" | "avg";
@@ -91,9 +90,9 @@ const num = (v: string | null) => {
 export function parseFilters(sp: URLSearchParams): Filters {
   const sort = (sp.get("sort") ?? "price_desc") as SortKey;
   return {
-    sido: sp.get("sido") || undefined,
-    sigungu: sp.get("sigungu") || undefined,
-    dong: sp.get("dong") || undefined,
+    regions: sp.has("regions")
+      ? parseRegions(sp.get("regions"))
+      : legacyRegion(sp.get("sido"), sp.get("sigungu"), sp.get("dong")),
     q: sp.get("q")?.trim() || undefined,
     months: Math.min(Math.max(num(sp.get("months")) ?? 12, 1), 60),
     priceBasis: sp.get("priceBasis") === "avg" ? "avg" : "latest",
@@ -153,9 +152,22 @@ export function searchComplexes(f: Filters) {
     where.push(sql);
     params[key] = value;
   };
-  add("c.sido = @sido", "sido", f.sido);
-  add("c.sigungu = @sigungu", "sigungu", f.sigungu);
-  add("c.dong = @dong", "dong", f.dong);
+  if (f.regions.length) {
+    const ors = f.regions.map((r, i) => {
+      const parts = [`c.sido = @r${i}_sido`];
+      params[`r${i}_sido`] = r.sido;
+      if (r.sigungu) {
+        parts.push(`c.sigungu = @r${i}_sigungu`);
+        params[`r${i}_sigungu`] = r.sigungu;
+      }
+      if (r.dong) {
+        parts.push(`c.dong = @r${i}_dong`);
+        params[`r${i}_dong`] = r.dong;
+      }
+      return `(${parts.join(" AND ")})`;
+    });
+    where.push(`(${ors.join(" OR ")})`);
+  }
   add("c.name LIKE @q", "q", f.q ? `%${f.q}%` : undefined);
   add("c.households >= @householdsMin", "householdsMin", f.householdsMin);
   add("c.households <= @householdsMax", "householdsMax", f.householdsMax);

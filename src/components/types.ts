@@ -1,13 +1,12 @@
 import type { ComplexRow, SortKey } from "@/lib/query";
+import { legacyRegion, serializeRegions } from "@/lib/regions";
 
 export type { ComplexRow, SortKey };
 
 export type Region = { sido: string; sigungu: string; dong: string; count: number };
 
 export type FilterState = {
-  sido: string;
-  sigungu: string;
-  dong: string;
+  regions: string; // serializeRegions() 형식, 예: "서울특별시|강남구,경기도|성남시 분당구"
   q: string;
   months: string;
   priceBasis: "latest" | "avg";
@@ -28,9 +27,7 @@ export type FilterState = {
 };
 
 export const DEFAULT_FILTERS: FilterState = {
-  sido: "",
-  sigungu: "",
-  dong: "",
+  regions: "",
   q: "",
   months: "12",
   priceBasis: "latest",
@@ -54,7 +51,7 @@ export type FilterGroup = { id: string; label: string; keys: (keyof FilterState)
 
 /** 필터 패널의 그룹 단위. 그룹별 초기화와 "전체 초기화"(정렬은 유지)가 이 목록을 기준으로 동작합니다. */
 export const FILTER_GROUPS: FilterGroup[] = [
-  { id: "region", label: "지역", keys: ["sido", "sigungu", "dong", "q"] },
+  { id: "region", label: "지역", keys: ["regions", "q"] },
   { id: "trade", label: "실거래가", keys: ["months", "priceBasis", "priceMin", "priceMax"] },
   { id: "ask", label: "호가", keys: ["askMin", "askMax"] },
   { id: "gap", label: "실거래 대비 괴리", keys: ["gapMin", "gapMax"] },
@@ -83,6 +80,10 @@ export function filtersFromParams(sp: Record<string, string | string[] | undefin
   for (const key of Object.keys(DEFAULT_FILTERS)) {
     const v = sp[key];
     if (typeof v === "string") out[key] = EOK_KEYS.has(key) ? String(Number(v) / 10000) : v;
+  }
+  if (typeof sp.regions !== "string" && typeof sp.sido === "string") {
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    out.regions = serializeRegions(legacyRegion(sp.sido, str(sp.sigungu), str(sp.dong)));
   }
   return out as FilterState;
 }

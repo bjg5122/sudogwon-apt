@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
 import { toPyeong } from "@/lib/format";
+import { parseRegions } from "@/lib/regions";
+import RegionPicker from "./RegionPicker";
 import { FILTER_GROUPS, groupActive, groupReset, type FilterState, type Region } from "./types";
 
 type Props = {
@@ -176,24 +177,7 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
     FILTER_GROUPS.map((g) => [g.id, { active: groupActive(f, g), onReset: () => onChange(groupReset(g)) }]),
   );
   const activeGroups = FILTER_GROUPS.filter((g) => groups[g.id].active);
-  const sidos = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of regions) m.set(r.sido, (m.get(r.sido) ?? 0) + r.count);
-    const order = ["서울특별시", "인천광역시", "경기도"];
-    return [...m].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
-  }, [regions]);
-  const sigungus = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of regions) if (!f.sido || r.sido === f.sido) m.set(r.sigungu, (m.get(r.sigungu) ?? 0) + r.count);
-    return [...m];
-  }, [regions, f.sido]);
-  const dongs = useMemo(
-    () => regions.filter((r) => r.sigungu === f.sigungu && (!f.sido || r.sido === f.sido)),
-    [regions, f.sido, f.sigungu],
-  );
-
-  const select =
-    "w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-indigo-500 disabled:bg-gray-50 disabled:text-gray-400";
+  const regionCount = parseRegions(f.regions).length;
   const areaHint =
     f.areaMin || f.areaMax
       ? `전용 ${f.areaMin ? toPyeong(Number(f.areaMin)).toFixed(0) : "0"}~${f.areaMax ? toPyeong(Number(f.areaMax)).toFixed(0) : "∞"}평`
@@ -225,7 +209,7 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
                 aria-label={`${g.label} 필터 해제`}
                 className="flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 hover:bg-indigo-100"
               >
-                {g.label}
+                {g.id === "region" && regionCount ? `지역 ${regionCount}곳${f.q ? " · 단지명" : ""}` : g.label}
                 <span aria-hidden>×</span>
               </button>
             ))}
@@ -234,31 +218,8 @@ export default function FilterPanel({ filters: f, regions, onChange, onResetAll 
       </div>
 
       <Section title="지역" {...groups.region}>
-        <div className="grid grid-cols-1 gap-2">
-          <select aria-label="시/도" className={select} value={f.sido} onChange={(e) => onChange({ sido: e.target.value, sigungu: "", dong: "" })}>
-            <option value="">수도권 전체</option>
-            {sidos.map(([name, count]) => (
-              <option key={name} value={name}>
-                {name} ({count})
-              </option>
-            ))}
-          </select>
-          <select aria-label="시/군/구" className={select} value={f.sigungu} onChange={(e) => onChange({ sigungu: e.target.value, dong: "" })}>
-            <option value="">시/군/구 전체</option>
-            {sigungus.map(([name, count]) => (
-              <option key={name} value={name}>
-                {name} ({count})
-              </option>
-            ))}
-          </select>
-          <select aria-label="읍/면/동" className={select} value={f.dong} disabled={!f.sigungu} onChange={(e) => onChange({ dong: e.target.value })}>
-            <option value="">{f.sigungu ? "읍/면/동 전체" : "시/군/구를 먼저 선택"}</option>
-            {dongs.map((r) => (
-              <option key={r.dong} value={r.dong}>
-                {r.dong} ({r.count})
-              </option>
-            ))}
-          </select>
+        <RegionPicker value={f.regions} regions={regions} onChange={(v) => onChange({ regions: v })} />
+        <div className="mt-2">
           <input
             type="search"
             placeholder="단지명 검색"
