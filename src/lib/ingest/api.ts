@@ -9,10 +9,10 @@ const MOLIT_TRADE_URL =
   process.env.MOLIT_TRADE_URL ||
   "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade";
 const KAPT_LIST_URL =
-  process.env.KAPT_LIST_URL || "https://apis.data.go.kr/1613000/AptListService3/getSigunguAptList3";
+  process.env.KAPT_LIST_URL || "https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4";
 const KAPT_BASIC_URL =
   process.env.KAPT_BASIC_URL ||
-  "https://apis.data.go.kr/1613000/AptBasisInfoServiceV4/getAphusBassInfoV4";
+  "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5";
 
 type Options = {
   serviceKey: string;
@@ -82,20 +82,41 @@ function recentMonths(n: number, now = new Date()) {
   return out;
 }
 
+// K-apt 서버 장애가 이어지면 호출마다 재시도로 시간과 일일 한도를 낭비하므로 중단합니다.
+const BASIC_FAIL_LIMIT = 20;
+let basicFailStreak = 0;
+
 async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<KaptComplex[]> {
-  const list = await callAllPages(KAPT_LIST_URL, opts.serviceKey, { sigunguCode: region.code });
+  const listCacheFile = path.join(opts.cacheDir, `kapt-list-${region.code}.json`);
+  let list = readJson<Record<string, unknown>[] | null>(listCacheFile, null);
+  if (!list) {
+    try {
+      list = await callAllPages(KAPT_LIST_URL, opts.serviceKey, { sigunguCode: region.code });
+      fs.writeFileSync(listCacheFile, JSON.stringify(list));
+    } catch (err) {
+      // K-apt 장애 시에도 실거래가만으로 단지를 만들 수 있도록 계속 진행합니다.
+      opts.log?.(`  ! 단지목록 실패 ${region.code}: ${(err as Error).message}`);
+      return [];
+    }
+  }
   const cacheFile = path.join(opts.cacheDir, "kapt-basic.json");
   const cache = readJson<Record<string, Record<string, unknown>>>(cacheFile, {});
   const result = await mapLimit(list, 4, async (row) => {
     const kaptCode = str(row.kaptCode);
     let info = cache[kaptCode];
-    if (!info) {
+    if (!info && basicFailStreak >= BASIC_FAIL_LIMIT) {
+      info = {};
+    } else if (!info) {
       try {
-        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode });
+        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 1);
         info = (body.item ?? body.items[0] ?? {}) as Record<string, unknown>;
         cache[kaptCode] = info;
+        basicFailStreak = 0;
       } catch (err) {
         opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
+        if (++basicFailStreak === BASIC_FAIL_LIMIT) {
+          opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
+        }
         info = {};
       }
     }
