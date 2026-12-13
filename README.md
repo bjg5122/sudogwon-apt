@@ -78,6 +78,20 @@ npm run ingest:listings -- --csv=broker.csv --source=csv:broker-a      # 원천�
 - 다른 원천은 `src/lib/ingest/listings.ts` 의 `ListingAdapter`(`source`, `load()`)를 구현해 `scripts/ingest-listings.ts` 에 연결합니다.
 - 괴리 = 최저 호가 ÷ 같은 평형 최근 실거래 중위가 − 1. 목록에서는 대표 평형 값, 상세에서는 평형별 값(최근 3건 평균 기준)을 보여줍니다.
 
+## 대화로 찾기
+
+탐색 화면 오른쪽 아래 `대화로 찾기`에서 조건을 말로 적으면 대화 모델이 검색 조건으로 바꿔 목록·지도에 적용합니다.
+`그중에 역세권만`처럼 이어서 좁힐 수 있고, `비교해줘`라고 하면 상위 단지를 비교 페이지로 보냅니다.
+모델이 준 지역·숫자는 서버에서 실제 데이터의 지역명과 필터 허용 범위로 다시 검증합니다(`src/lib/agent.ts`).
+
+- 제미나이: `GEMINI_API_KEY` 를 넣으면 먼저 사용합니다. 무료 키는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급.
+- 로컬: 키가 없거나 제미나이 호출이 실패하면 [Ollama](https://ollama.com)로 넘어갑니다.
+
+```bash
+ollama serve &            # 기본 http://127.0.0.1:11434
+ollama pull qwen2.5:7b    # 약 4.7GB. 그래픽 가속 없는 인텔 맥에서는 답변에 20~50초
+```
+
 ## 환경변수
 
 | 이름 | 필수 | 용도 |
@@ -89,6 +103,9 @@ npm run ingest:listings -- --csv=broker.csv --source=csv:broker-a      # 원천�
 | `LISTINGS_CSV` | 선택 | `ingest:listings` 기본 CSV 경로 |
 | `SQLITE_PATH` | 선택 | DB 경로 (기본 `data/app.db`) |
 | `NEXT_PUBLIC_MAP_TILE_URL` | 선택 | 지도 타일 교체 (기본 OpenStreetMap, 키 불필요) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | 선택 | 대화로 찾기 — 제미나이 (기본 `gemini-2.5-flash`) |
+| `OLLAMA_HOST_URL`, `OLLAMA_MODEL` | 선택 | 대화로 찾기 — 로컬 올라마 (기본 `http://127.0.0.1:11434`, `qwen2.5:7b`) |
+| `AGENT_PROVIDER` | 선택 | `ollama` 면 로컬 모델을 먼저 사용 |
 
 ## 구조
 

@@ -7,6 +7,7 @@ import { computeBudget, DEFAULT_BUDGET_INPUT, type BudgetInput } from "@/lib/bud
 import { MAX_COMPARE, useCompareIds } from "@/lib/compare";
 import { formatPrice } from "@/lib/format";
 import { useStored } from "@/lib/useStored";
+import AgentPanel from "./AgentPanel";
 import BudgetPanel from "./BudgetPanel";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
@@ -572,6 +573,8 @@ export default function AptExplorer({
           </div>
         </div>
       )}
+
+      {detailId == null && <AgentPanel filters={filters} onApply={setFilters} onOpenDetail={openDetail} />}
 
       {detailId != null && (
         <ComplexDetail id={detailId} onClose={closeDetail} favorite={favorites.has(detailId)} onToggleFavorite={() => toggleFavorite(detailId)} />
