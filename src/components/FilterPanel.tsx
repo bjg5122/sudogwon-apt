@@ -20,6 +20,12 @@ const PRICE_PRESETS: Range[] = [
   { label: "20억 이상", min: "20", max: "" },
 ];
 
+const GAP_PRESETS: Range[] = [
+  { label: "실거래 이하", min: "", max: "0" },
+  { label: "+5% 이내", min: "", max: "5" },
+  { label: "+10% 이상", min: "10", max: "" },
+];
+
 const AREA_PRESETS: Range[] = [
   { label: "~60㎡ (~25평형)", min: "", max: "60" },
   { label: "60~85㎡ (25~34평형)", min: "60", max: "85" },
@@ -218,6 +224,25 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
         </div>
         <Presets presets={PRICE_PRESETS} min={f.priceMin} max={f.priceMax} onPick={(r) => onChange({ priceMin: r.min, priceMax: r.max })} />
         <RangeInputs min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
+      </Section>
+
+      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준">
+        <Presets presets={PRICE_PRESETS} min={f.askMin} max={f.askMax} onPick={(r) => onChange({ askMin: r.min, askMax: r.max })} />
+        <RangeInputs min={f.askMin} max={f.askMax} unit="억" step="0.5" onMin={(v) => onChange({ askMin: v })} onMax={(v) => onChange({ askMax: v })} />
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+          <span className="w-full">최근 실거래 대비 호가</span>
+          {GAP_PRESETS.map((p) => {
+            const active = f.gapMin === p.min && f.gapMax === p.max;
+            return (
+              <Chip key={p.label} active={active} onClick={() => onChange(active ? { gapMin: "", gapMax: "" } : { gapMin: p.min, gapMax: p.max })}>
+                {p.label}
+              </Chip>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+          괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 평형 조건이 함께 적용됩니다.
+        </p>
       </Section>
 
       <Section title="평형 / 전용면적" hint={areaHint}>

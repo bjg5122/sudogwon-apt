@@ -5,6 +5,16 @@ export type TradeInput = {
   floor: number | null;
 };
 
+/** 매매 호가(매물 등록 가격). 실거래가와 달리 공식 공개 API가 없어 어댑터로 주입합니다. */
+export type ListingInput = {
+  area: number; // 전용면적 ㎡
+  askingPrice: number; // 만원
+  floor?: number | null;
+  listedDate: string; // YYYY-MM-DD, 매물 등록(또는 확인)일
+  source: string; // 예: "sample", "csv:broker-a"
+  sourceListingId?: string | null;
+};
+
 export type ComplexInput = {
   sourceKey: string;
   kaptCode?: string | null;
@@ -22,6 +32,7 @@ export type ComplexInput = {
   buildYear?: number | null;
   approvalDate?: string | null;
   trades: TradeInput[];
+  listings?: ListingInput[];
 };
 
 export type Dataset = {

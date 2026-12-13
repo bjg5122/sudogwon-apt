@@ -5,7 +5,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo } from "react";
 import { CircleMarker, MapContainer, Marker, TileLayer, Tooltip, useMap } from "react-leaflet";
 import { STATIONS } from "@/data/stations";
-import { formatPrice, formatPriceShort, PPP_LEGEND, pppColor } from "@/lib/format";
+import { formatAskRange, formatGap, formatPrice, formatPriceShort, PPP_LEGEND, pppColor } from "@/lib/format";
 import type { ComplexRow } from "./types";
 
 type Props = {
@@ -98,6 +98,12 @@ export default function ComplexMap({ items, selectedId, showStations, onSelect, 
                   {c.households ? ` · ${c.households.toLocaleString("ko-KR")}세대` : ""}
                   {c.build_year ? ` · ${c.build_year}년` : ""}
                 </div>
+                {c.listing_count > 0 && (
+                  <div>
+                    호가 {formatAskRange(c.ask_min, c.ask_max)} ({c.listing_count}건)
+                    {c.ask_gap_pct != null ? ` · 실거래 대비 ${formatGap(c.ask_gap_pct)}` : ""}
+                  </div>
+                )}
               </div>
             </Tooltip>
           </Marker>

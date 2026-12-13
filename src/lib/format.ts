@@ -15,6 +15,27 @@ export function formatPriceShort(manwon: number | null | undefined) {
   return `${Math.round(manwon).toLocaleString("ko-KR")}만`;
 }
 
+/** 호가 범위: "24억~26.5억" (같으면 하나만) */
+export function formatAskRange(min: number | null | undefined, max: number | null | undefined) {
+  if (min == null) return "-";
+  return max == null || max === min ? formatPrice(min) : `${formatPrice(min)}~${formatPrice(max)}`;
+}
+
+/** 호가-실거래 괴리: "+5.2%" */
+export function formatGap(pct: number | null | undefined) {
+  if (pct == null) return "-";
+  const v = Math.round(pct * 10) / 10;
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+}
+
+/** 호가가 실거래보다 높으면 빨강, 낮으면 파랑 (한국 시세 표기 관례) */
+export function gapClass(pct: number | null | undefined) {
+  if (pct == null) return "text-gray-400";
+  if (pct >= 0.5) return "text-rose-600";
+  if (pct <= -0.5) return "text-blue-600";
+  return "text-gray-600";
+}
+
 export const toPyeong = (m2: number) => m2 / 3.3058;
 
 export function formatArea(m2: number | null | undefined) {
