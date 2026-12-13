@@ -1,7 +1,7 @@
-import type { ComplexRow, SortKey } from "@/lib/query";
+import type { AreaType, ComplexRow, SortKey } from "@/lib/query";
 import { legacyRegion, serializeRegions } from "@/lib/regions";
 
-export type { ComplexRow, SortKey };
+export type { AreaType, ComplexRow, SortKey };
 
 export type Region = { sido: string; sigungu: string; dong: string; count: number };
 
@@ -9,7 +9,7 @@ export type FilterState = {
   regions: string; // serializeRegions() 형식, 예: "서울특별시|강남구,경기도|성남시 분당구"
   q: string;
   months: string;
-  priceBasis: "latest" | "avg";
+  priceBasis: "recent" | "avg";
   priceMin: string; // 억
   priceMax: string; // 억
   areaMin: string; // ㎡
@@ -30,7 +30,7 @@ export const DEFAULT_FILTERS: FilterState = {
   regions: "",
   q: "",
   months: "12",
-  priceBasis: "latest",
+  priceBasis: "recent",
   priceMin: "",
   priceMax: "",
   areaMin: "",
@@ -52,10 +52,10 @@ export type FilterGroup = { id: string; label: string; keys: (keyof FilterState)
 /** 필터 패널의 그룹 단위. 그룹별 초기화와 "전체 초기화"(정렬은 유지)가 이 목록을 기준으로 동작합니다. */
 export const FILTER_GROUPS: FilterGroup[] = [
   { id: "region", label: "지역", keys: ["regions", "q"] },
+  { id: "area", label: "평형", keys: ["areaMin", "areaMax"] },
   { id: "trade", label: "실거래가", keys: ["months", "priceBasis", "priceMin", "priceMax"] },
   { id: "ask", label: "호가", keys: ["askMin", "askMax"] },
   { id: "gap", label: "실거래 대비 괴리", keys: ["gapMin", "gapMax"] },
-  { id: "area", label: "평형", keys: ["areaMin", "areaMax"] },
   { id: "households", label: "세대수", keys: ["householdsMin", "householdsMax"] },
   { id: "year", label: "준공연도", keys: ["yearMin", "yearMax"] },
   { id: "station", label: "역 거리", keys: ["stationMax"] },
@@ -109,7 +109,7 @@ function sanitizeParam(key: string, v: string): string | null {
     return EOK_KEYS.has(key) ? String(n / 10000) : String(n);
   }
   if (key === "months") return /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 60 ? v : null;
-  if (key === "priceBasis") return v === "avg" || v === "latest" ? v : null;
+  if (key === "priceBasis") return v === "avg" || v === "recent" ? v : v === "latest" ? "recent" : null;
   if (key === "sort") return (SORT_KEYS as string[]).includes(v) ? v : null;
   return v;
 }
@@ -208,4 +208,17 @@ export function filtersToQuery(f: FilterState) {
     } else sp.set(key, value);
   }
   return sp.toString();
+}
+
+/** 관심단지·비교용 쿼리: 지정한 단지만, 평형·기간·가격 기준은 현재 필터를 따라 같은 기준 가격으로 봅니다. */
+export function scopedQuery(f: FilterState, ids: number[]) {
+  const q = filtersToQuery({
+    ...DEFAULT_FILTERS,
+    months: f.months,
+    priceBasis: f.priceBasis,
+    areaMin: f.areaMin,
+    areaMax: f.areaMax,
+    sort: f.sort,
+  });
+  return `${q ? `${q}&` : ""}ids=${ids.join(",")}`;
 }

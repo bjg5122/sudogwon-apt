@@ -1,7 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { computeBudget, DEFAULT_BUDGET_INPUT, type BudgetInput } from "@/lib/budget";
+import { formatPrice } from "@/lib/format";
+import { useStored } from "@/lib/useStored";
+import BudgetPanel from "./BudgetPanel";
+import CompareDrawer from "./CompareDrawer";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
 import FilterPanel from "./FilterPanel";
@@ -12,6 +17,7 @@ import {
   groupActive,
   groupReset,
   resetAllFilters,
+  scopedQuery,
   type ComplexRow,
   type FilterState,
   type Region,
@@ -39,6 +45,10 @@ const SORTS: { value: SortKey; label: string }[] = [
 ];
 
 type Result = { query: string; items: ComplexRow[]; meta: Record<string, string> };
+
+const NO_IDS: number[] = [];
+const MAX_COMPARE = 3;
+const toEok = (manwon: number) => String(Math.floor(manwon / 1000) / 10);
 
 const DESKTOP_QUERY = "(min-width: 768px)";
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -94,9 +104,22 @@ export default function AptExplorer({
   const isDesktop = useMedia(DESKTOP_QUERY);
   const isWide = useMedia(WIDE_QUERY);
 
+  const [budgetInput, setBudgetInput] = useStored<BudgetInput>("sudogwon-apt:budget", DEFAULT_BUDGET_INPUT);
+  const budgetResult = useMemo(() => computeBudget({ ...DEFAULT_BUDGET_INPUT, ...budgetInput }), [budgetInput]);
+  const budget = budgetResult?.budget ?? null;
+  const [favoriteIds, setFavoriteIds] = useStored<number[]>("sudogwon-apt:favorites", NO_IDS);
+  const favorites = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const [compareIds, setCompareIds] = useStored<number[]>("sudogwon-apt:compare", NO_IDS);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareResult, setCompareResult] = useState<{ query: string; items: ComplexRow[] } | null>(null);
+
   const query = filtersToQuery(filters);
-  const error = failedQuery === query;
-  const loading = result?.query !== query && !error;
+  // 관심단지 보기는 지역·가격 등 탐색 조건과 무관하게 저장한 단지를 모두 보여주되, 평형·기간 기준은 그대로 씁니다.
+  const fetchQuery = favoritesOnly ? scopedQuery(filters, favoriteIds) : query;
+  const compareQuery = compareIds.length ? scopedQuery(filters, compareIds) : null;
+  const error = failedQuery === fetchQuery;
+  const loading = result?.query !== fetchQuery && !error;
   const initialLoading = result == null && !error;
 
   useEffect(() => {
@@ -109,24 +132,34 @@ export default function AptExplorer({
   useEffect(() => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/complexes?${query}`, { signal: ctrl.signal })
+      fetch(`/api/complexes?${fetchQuery}`, { signal: ctrl.signal })
         .then((r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.json();
         })
         .then((d) => {
-          setResult({ query, items: d.items, meta: d.meta });
+          setResult({ query: fetchQuery, items: d.items, meta: d.meta });
           setFailedQuery(null);
         })
         .catch((e) => {
-          if (e.name !== "AbortError") setFailedQuery(query);
+          if (e.name !== "AbortError") setFailedQuery(fetchQuery);
         });
     }, 250);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [query, reloadToken]);
+  }, [fetchQuery, reloadToken]);
+
+  useEffect(() => {
+    if (!compareQuery) return;
+    const ctrl = new AbortController();
+    fetch(`/api/complexes?${compareQuery}`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((d) => setCompareResult({ query: compareQuery, items: d.items }))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [compareQuery]);
 
   // 필터·보기 변경은 현재 기록 항목을 교체하므로, 상세에서 뒤로가기를 눌러도 필터가 그대로 남습니다.
   useEffect(() => {
@@ -171,7 +204,7 @@ export default function AptExplorer({
   const items = result?.items ?? [];
   const meta = result?.meta;
   const isSample = meta?.source !== "api";
-  const showEmpty = !loading && !error && result != null && items.length === 0;
+  const showEmpty = !loading && !error && result != null && items.length === 0 && !favoritesOnly;
   const issues = filterIssues(filters);
   const activeGroups = FILTER_GROUPS.filter((g) => groupActive(filters, g));
 
@@ -194,6 +227,47 @@ export default function AptExplorer({
   }, [showEmpty, query]);
 
   const onChange = useCallback((patch: Partial<FilterState>) => setFilters((f) => ({ ...f, ...patch })), []);
+  const onBudgetInput = useCallback(
+    (patch: Partial<BudgetInput>) => setBudgetInput((b) => ({ ...DEFAULT_BUDGET_INPUT, ...b, ...patch })),
+    [setBudgetInput],
+  );
+  const budgetEok = budget != null ? toEok(budget) : null;
+  const budgetApplied =
+    budgetEok == null
+      ? null
+      : filters.priceMax === budgetEok && filters.priceMin === ""
+        ? "trade"
+        : filters.askMax === budgetEok && filters.askMin === ""
+          ? "ask"
+          : null;
+  const applyBudget = useCallback(
+    (basis: "trade" | "ask") => {
+      if (budgetEok == null) return;
+      setFavoritesOnly(false);
+      onChange(
+        basis === "trade"
+          ? { priceMin: "", priceMax: budgetEok, askMin: "", askMax: "" }
+          : { askMin: "", askMax: budgetEok, priceMin: "", priceMax: "" },
+      );
+    },
+    [budgetEok, onChange],
+  );
+  const toggleFavorite = useCallback(
+    (id: number) => setFavoriteIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])),
+    [setFavoriteIds],
+  );
+  const toggleCompare = useCallback(
+    (id: number) =>
+      setCompareIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : ids.length >= MAX_COMPARE ? ids : [...ids, id])),
+    [setCompareIds],
+  );
+  const compareItems = compareResult?.query === compareQuery ? compareResult.items : [];
+  const compareNames = new Map([...items, ...compareItems].map((c) => [c.id, c.name]));
+  const closeCompare = useCallback(() => setCompareOpen(false), []);
+  const areaLabel =
+    filters.areaMin || filters.areaMax
+      ? `전용 ${filters.areaMin || 0}~${filters.areaMax || ""}㎡ 중 84㎡에 가까운 평형`
+      : "평형 미선택 → 84㎡에 가장 가까운 평형";
   const resetAll = useCallback(() => setFilters((f) => resetAllFilters(f)), []);
   const retry = useCallback(() => setReloadToken((t) => t + 1), []);
 
@@ -214,7 +288,17 @@ export default function AptExplorer({
   const countText = initialLoading ? "—" : items.length.toLocaleString("ko-KR");
   const counts = relaxCounts?.query === query ? relaxCounts.counts : null;
 
-  const emptyState = (
+  const emptyState = favoritesOnly ? (
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-gray-600">
+      <p className="text-base font-medium text-gray-800">
+        {favoriteIds.length ? "현재 평형 조건에 맞는 관심단지가 없습니다" : "저장한 관심단지가 없습니다"}
+      </p>
+      <p>{favoriteIds.length ? "평형 조건을 바꾸거나 전체 결과로 돌아가세요." : "카드의 ☆ 버튼으로 관심단지를 저장하세요."}</p>
+      <button type="button" onClick={() => setFavoritesOnly(false)} className="mt-1 text-xs text-indigo-700 underline underline-offset-2">
+        전체 결과 보기
+      </button>
+    </div>
+  ) : (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-gray-600">
       <p className="text-base font-medium text-gray-800">조건에 맞는 단지가 없습니다</p>
       {issues.length > 0 && (
@@ -267,7 +351,7 @@ export default function AptExplorer({
 
   return (
     <>
-      <div className="flex h-dvh flex-col" inert={detailId != null}>
+      <div className="flex h-dvh flex-col" inert={detailId != null || compareOpen}>
         <a
           href="#results"
           className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[3000] focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:shadow"
@@ -335,6 +419,7 @@ export default function AptExplorer({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
+              <BudgetPanel input={{ ...DEFAULT_BUDGET_INPUT, ...budgetInput }} onInput={onBudgetInput} result={budgetResult} onApply={applyBudget} applied={budgetApplied} />
               <FilterPanel filters={filters} regions={regions} onChange={onChange} onResetAll={resetAll} />
             </div>
             <div className="border-t border-gray-200 bg-white p-3 lg:hidden">
@@ -351,7 +436,13 @@ export default function AptExplorer({
           <main className="flex min-w-0 flex-1 flex-col">
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-gray-200 bg-white px-3 py-2 sm:px-4">
               <div className="order-1 whitespace-nowrap text-sm sm:mr-auto" role="status" aria-live="polite">
+                {favoritesOnly && <span className="mr-1 text-amber-600">★ 관심</span>}
                 <b className="text-indigo-700">{countText}</b>개 단지
+                {budget != null && (
+                  <span className="ml-2 rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700" title="갈아타기 매수 가능 예산 (필터 패널에서 수정)">
+                    예산 {formatPrice(budget)}
+                  </span>
+                )}
                 {loading && !initialLoading && <span className="ml-2 text-xs text-gray-500">검색 중…</span>}
               </div>
               <div className="order-3 flex w-full items-center gap-2 sm:order-2 sm:w-auto">
@@ -367,6 +458,17 @@ export default function AptExplorer({
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  aria-pressed={favoritesOnly}
+                  onClick={() => setFavoritesOnly((v) => !v)}
+                  title="저장한 관심단지만 보기 (평형·기간 조건만 적용)"
+                  className={`min-h-9 shrink-0 whitespace-nowrap rounded-md border px-2.5 text-sm ${
+                    favoritesOnly ? "border-amber-400 bg-amber-50 font-semibold text-amber-800" : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                  }`}
+                >
+                  {favoritesOnly ? "★" : "☆"} 관심 {favoriteIds.length}
+                </button>
                 {mapVisible && (
                   <label className="flex min-h-9 items-center gap-1 whitespace-nowrap text-xs text-gray-700">
                     <input type="checkbox" checked={showStations} onChange={(e) => setShowStations(e.target.checked)} />
@@ -409,6 +511,13 @@ export default function AptExplorer({
                   className={`${view === "split" ? "w-full md:w-[420px] md:shrink-0 md:border-r" : "flex-1"} overflow-y-auto border-gray-200 bg-white`}
                 >
                   <ComplexList
+                    priceBasis={filters.priceBasis}
+                    budget={budget}
+                    favorites={favorites}
+                    onToggleFavorite={toggleFavorite}
+                    compareIds={compareIds}
+                    compareFull={compareIds.length >= MAX_COMPARE}
+                    onToggleCompare={toggleCompare}
                     items={items}
                     selectedId={selectedId}
                     loading={initialLoading}
@@ -428,6 +537,7 @@ export default function AptExplorer({
                   selectedId={selectedId}
                   showStations={showStations}
                   loading={loading}
+                  budget={budget}
                   onSelect={setSelectedId}
                   onOpenDetail={openDetail}
                 />
@@ -445,7 +555,59 @@ export default function AptExplorer({
         </div>
       </div>
 
-      {detailId != null && <ComplexDetail id={detailId} onClose={closeDetail} />}
+      {compareIds.length > 0 && !compareOpen && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[1200] flex justify-center px-3" inert={detailId != null}>
+          <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-white py-1.5 pr-1.5 pl-3 shadow-lg" role="region" aria-label="비교 목록">
+            <span className="shrink-0 text-xs font-semibold text-emerald-700">비교 {compareIds.length}/{MAX_COMPARE}</span>
+            <div className="flex min-w-0 gap-1 overflow-x-auto">
+              {compareIds.map((id) => (
+                <span key={id} className="flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 py-0.5 pr-0.5 pl-2 text-xs text-emerald-900">
+                  <span className="max-w-[7rem] truncate">{compareNames.get(id) ?? "…"}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(id)}
+                    aria-label={`${compareNames.get(id) ?? "단지"} 비교에서 빼기`}
+                    className="min-h-6 min-w-6 rounded-full text-emerald-700 hover:bg-emerald-100"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompareOpen(true)}
+              className="min-h-9 shrink-0 rounded-full bg-emerald-600 px-3 text-xs font-semibold whitespace-nowrap text-white hover:bg-emerald-700"
+            >
+              나란히 비교
+            </button>
+          </div>
+        </div>
+      )}
+
+      {compareOpen && (
+        <CompareDrawer
+          ids={compareIds}
+          items={compareItems}
+          loading={compareResult?.query !== compareQuery}
+          budget={budget}
+          priceBasis={filters.priceBasis}
+          areaLabel={areaLabel}
+          onRemove={(id) => {
+            if (compareIds.length === 1) setCompareOpen(false);
+            toggleCompare(id);
+          }}
+          onOpenDetail={(id) => {
+            setCompareOpen(false);
+            openDetail(id);
+          }}
+          onClose={closeCompare}
+        />
+      )}
+
+      {detailId != null && (
+        <ComplexDetail id={detailId} onClose={closeDetail} favorite={favorites.has(detailId)} onToggleFavorite={() => toggleFavorite(detailId)} />
+      )}
     </>
   );
 }

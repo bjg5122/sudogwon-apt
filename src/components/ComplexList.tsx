@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { formatArea, formatAskRange, formatDate, formatDistance, formatGap, formatPrice, gapClass, pppColor } from "@/lib/format";
+import {
+  budgetDiffLabel,
+  formatAskRange,
+  formatDate,
+  formatDistance,
+  formatGap,
+  formatPrice,
+  formatPriceShort,
+  formatType,
+  gapClass,
+  pppColor,
+  priceBasisLabel,
+} from "@/lib/format";
 import type { ComplexRow } from "./types";
 
 type Props = {
@@ -17,9 +29,34 @@ type Props = {
   mapVisible: boolean;
   onSelect: (id: number) => void;
   onOpenDetail: (id: number) => void;
+  priceBasis: "recent" | "avg";
+  /** 매수 가능 예산(만원). 있으면 카드에 예산 대비 차액을 표시합니다. */
+  budget: number | null;
+  favorites: Set<number>;
+  onToggleFavorite: (id: number) => void;
+  compareIds: number[];
+  compareFull: boolean;
+  onToggleCompare: (id: number) => void;
 };
 
-export default function ComplexList({ items, selectedId, loading, error, onRetry, empty, mapVisible, onSelect, onOpenDetail }: Props) {
+export default function ComplexList({
+  items,
+  selectedId,
+  loading,
+  error,
+  onRetry,
+  empty,
+  mapVisible,
+  onSelect,
+  onOpenDetail,
+  priceBasis,
+  budget,
+  favorites,
+  onToggleFavorite,
+  compareIds,
+  compareFull,
+  onToggleCompare,
+}: Props) {
   const refs = useRef(new Map<number, HTMLLIElement>());
 
   useEffect(() => {
@@ -83,6 +120,9 @@ export default function ComplexList({ items, selectedId, loading, error, onRetry
       {items.map((c) => {
         const selected = c.id === selectedId;
         const lines = c.station_lines?.split(",").slice(0, 2).join("·");
+        const favorite = favorites.has(c.id);
+        const comparing = compareIds.includes(c.id);
+        const others = c.types.filter((t) => t.t !== c.rep_type);
         return (
           <li
             key={c.id}
@@ -98,7 +138,7 @@ export default function ComplexList({ items, selectedId, loading, error, onRetry
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: pppColor(c.avg_ppp) }} aria-hidden />
+                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: pppColor(c.rep_ppp) }} aria-hidden />
                   <button
                     type="button"
                     aria-pressed={mapVisible ? selected : undefined}
@@ -107,25 +147,36 @@ export default function ComplexList({ items, selectedId, loading, error, onRetry
                   >
                     {c.name}
                   </button>
+                  {favorite && (
+                    <span className="shrink-0 text-amber-500" aria-label="관심단지">
+                      ★
+                    </span>
+                  )}
                 </h3>
                 <p className="mt-0.5 truncate text-xs text-gray-500">
                   {c.sido.replace(/특별시|광역시/, "")} {c.sigungu} {c.dong}
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <div className="text-base font-bold text-indigo-700">{formatPrice(c.latest_price)}</div>
+                {c.rep_type != null && (
+                  <div className="text-[11px] font-semibold text-indigo-700" title="가격·정렬·가격 필터의 기준 평형 (전용면적)">
+                    {formatType(c.rep_type)} 기준
+                  </div>
+                )}
+                <div className="text-base font-bold text-indigo-700">{c.rep_price != null ? formatPrice(c.rep_price) : "-"}</div>
                 <div className="text-[11px] text-gray-500">
-                  {c.latest_date ? (
+                  {c.rep_price != null ? (
                     <>
-                      {formatDate(c.latest_date)}
+                      {priceBasisLabel(c.rep_price_n, priceBasis)}
                       <span className="hidden sm:inline"> · </span>
                       <br className="sm:hidden" />
-                      {formatArea(c.latest_area, true)}
+                      {formatDate(c.rep_last_date)}
                     </>
                   ) : (
                     "기간 내 거래 없음"
                   )}
                 </div>
+                {budget != null && c.rep_price != null && <BudgetBadge price={c.rep_price} budget={budget} />}
               </div>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-gray-600">
@@ -139,42 +190,100 @@ export default function ComplexList({ items, selectedId, loading, error, onRetry
             </div>
             {c.listing_count > 0 && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">호가</span>
+                <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">호가 {formatType(c.rep_type)}</span>
                 <span className="font-bold text-gray-800">{formatAskRange(c.ask_min, c.ask_max)}</span>
                 <span className="text-gray-500">매물 {c.listing_count}건</span>
                 {c.ask_gap_pct != null && (
-                  <span className={gapClass(c.ask_gap_pct)} title="평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1">
+                  <span className={gapClass(c.ask_gap_pct)} title={`${formatType(c.rep_type)} 최저 호가 ÷ 같은 평형 최근 거래 중위가 − 1`}>
                     실거래 대비 {formatGap(c.ask_gap_pct)}
                   </span>
                 )}
+                {budget != null && c.ask_min != null && <BudgetBadge price={c.ask_min} budget={budget} prefix="최저 호가" inline />}
               </div>
             )}
-            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-gray-500">
-              <span className="min-w-0">
-                {c.trade_count > 0
-                  ? `거래 ${c.trade_count}건 · 평균 ${formatPrice(c.avg_price)} · 범위 ${formatPrice(c.min_price)}~${formatPrice(c.max_price)}`
-                  : "기간 내 거래 없음"}
+            {others.length > 0 && (
+              <p className="mt-1.5 truncate text-[11px] text-gray-500" title="같은 기간·조건의 다른 평형 (가격 = 같은 기준, 없으면 최저 호가)">
+                <span className="mr-1 text-gray-400">다른 평형</span>
+                {others.map((t, i) => (
+                  <span key={t.t}>
+                    {i > 0 && " · "}
+                    <b className="font-medium text-gray-700">{formatType(t.t)}</b>{" "}
+                    {t.price != null ? formatPriceShort(t.price) : t.ask_min != null ? `호가 ${formatPriceShort(t.ask_min)}~` : "-"}
+                  </span>
+                ))}
+              </p>
+            )}
+            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-gray-500">
+              <span className="min-w-0 truncate">
+                {c.trade_count > 0 ? `거래 ${c.rep_trade_n}건${c.trade_count !== c.rep_trade_n ? ` (전체 평형 ${c.trade_count}건)` : ""}` : "기간 내 거래 없음"}
               </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenDetail(c.id);
-                }}
-                aria-label={`${c.name} 상세 보기`}
-                className={`min-h-9 shrink-0 rounded-md border px-2.5 text-xs font-medium ${
-                  selected
-                    ? "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700"
-                    : "border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"
-                }`}
-              >
-                상세 보기
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavorite(c.id);
+                  }}
+                  aria-pressed={favorite}
+                  aria-label={`${c.name} 관심단지${favorite ? " 해제" : " 저장"}`}
+                  title={favorite ? "관심단지 해제" : "관심단지 저장"}
+                  className={`min-h-9 min-w-9 rounded-md border text-base leading-none ${
+                    favorite ? "border-amber-300 bg-amber-50 text-amber-500" : "border-gray-200 bg-white text-gray-400 hover:text-amber-500"
+                  }`}
+                >
+                  {favorite ? "★" : "☆"}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCompare(c.id);
+                  }}
+                  disabled={!comparing && compareFull}
+                  aria-pressed={comparing}
+                  aria-label={`${c.name} 비교${comparing ? "에서 빼기" : "에 담기"}`}
+                  title={!comparing && compareFull ? "비교는 최대 3개까지" : undefined}
+                  className={`min-h-9 rounded-md border px-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+                    comparing ? "border-emerald-600 bg-emerald-600 text-white" : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                  }`}
+                >
+                  {comparing ? "✓ 비교" : "+ 비교"}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenDetail(c.id);
+                  }}
+                  aria-label={`${c.name} 상세 보기`}
+                  className={`min-h-9 rounded-md border px-2.5 text-xs font-medium ${
+                    selected
+                      ? "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700"
+                      : "border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"
+                  }`}
+                >
+                  상세 보기
+                </button>
+              </div>
             </div>
           </li>
         );
       })}
     </ul>
+  );
+}
+
+export function BudgetBadge({ price, budget, prefix = "예산", inline }: { price: number; budget: number; prefix?: string; inline?: boolean }) {
+  const { text, over } = budgetDiffLabel(price, budget);
+  return (
+    <span
+      className={`${inline ? "" : "mt-1 "}inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+        over ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"
+      }`}
+      title={`매수 가능 예산 ${formatPrice(budget)} 대비`}
+    >
+      {prefix} {text}
+    </span>
   );
 }
 
