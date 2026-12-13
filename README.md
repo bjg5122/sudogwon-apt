@@ -103,7 +103,7 @@ ollama pull qwen2.5:7b    # 약 4.7GB. 그래픽 가속 없는 인텔 맥에서�
 | `LISTINGS_CSV` | 선택 | `ingest:listings` 기본 CSV 경로 |
 | `SQLITE_PATH` | 선택 | DB 경로 (기본 `data/app.db`) |
 | `NEXT_PUBLIC_MAP_TILE_URL` | 선택 | 지도 타일 교체 (기본 OpenStreetMap, 키 불필요) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | 선택 | 대화로 찾기 — 제미나이 (기본 `gemini-2.5-flash`) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | 선택 | 대화로 찾기 — 제미나이 (기본 `gemini-3.5-flash-lite`) |
 | `OLLAMA_HOST_URL`, `OLLAMA_MODEL` | 선택 | 대화로 찾기 — 로컬 올라마 (기본 `http://127.0.0.1:11434`, `qwen2.5:7b`) |
 | `AGENT_PROVIDER` | 선택 | `ollama` 면 로컬 모델을 먼저 사용 |
 

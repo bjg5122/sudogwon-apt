@@ -113,7 +113,7 @@ function extractJson(text: string): Plan {
 async function callGemini(system: string, messages: ChatMessage[]) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY 없음");
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
@@ -125,7 +125,7 @@ async function callGemini(system: string, messages: ChatMessage[]) {
     }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`제미나이 HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`제미나이 HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   return { plan: extractJson(json.choices?.[0]?.message?.content ?? ""), provider: `제미나이(${model})` };
 }
@@ -227,6 +227,7 @@ export async function runAgent(messages: ChatMessage[], current: FilterState): P
       break;
     } catch (e) {
       errors.push((e as Error).message);
+      console.warn(`[agent] ${call.name} 실패: ${(e as Error).message}`);
     }
   }
   if (!out) throw new Error(`대화 모델을 호출하지 못했습니다: ${errors.join(" / ")}`);
