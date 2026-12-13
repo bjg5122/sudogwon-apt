@@ -36,40 +36,46 @@ export function gapClass(pct: number | null | undefined) {
   return "text-gray-600";
 }
 
-export const toPyeong = (m2: number) => m2 / 3.3058;
+/** 시장에서 부르는 "평형"은 공급면적 기준이라, 전용면적에 전용률 75%를 가정해 환산한 대략값입니다. */
+const EXCLUSIVE_RATIO = 0.75;
+export const toPyeongType = (exclusiveM2: number) => Math.round(exclusiveM2 / EXCLUSIVE_RATIO / 3.3058);
 
-export function formatArea(m2: number | null | undefined) {
+export const formatM2 = (m2: number) => `${m2.toFixed(1).replace(/\.0$/, "")}㎡`;
+
+/** 전용면적 표기: "84.9㎡ (34평형)". withPrefix면 앞에 "전용 "을 붙입니다. */
+export function formatArea(m2: number | null | undefined, withPrefix = false) {
   if (m2 == null) return "-";
-  return `${m2.toFixed(1).replace(/\.0$/, "")}㎡(${toPyeong(m2).toFixed(0)}평)`;
+  return `${withPrefix ? "전용 " : ""}${formatM2(m2)} (${toPyeongType(m2)}평형)`;
 }
+
+export const walkMinutes = (m: number) => Math.max(1, Math.round(m / 67));
 
 export function formatDistance(m: number | null | undefined) {
   if (m == null) return "-";
-  const walk = Math.max(1, Math.round(m / 67));
-  return `${m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${m}m`} · 도보 ${walk}분`;
+  return `${m.toLocaleString("ko-KR")}m · 도보 ${walkMinutes(m)}분`;
 }
 
 export function formatDate(d: string | null | undefined) {
   return d ? d.replaceAll("-", ".") : "-";
 }
 
-/** 전용 3.3㎡당 가격 구간별 색상 (만원 기준) */
+/** 전용 3.3㎡당 가격 구간별 색상 (만원 기준). 마커의 흰 글자 대비를 위해 700 계열을 씁니다. */
 export function pppColor(ppp: number | null | undefined) {
-  if (ppp == null) return "#9ca3af";
+  if (ppp == null) return "#6b7280";
   if (ppp >= 10000) return "#b91c1c";
-  if (ppp >= 7000) return "#ea580c";
-  if (ppp >= 5000) return "#d97706";
-  if (ppp >= 3500) return "#16a34a";
-  if (ppp >= 2500) return "#0891b2";
-  return "#2563eb";
+  if (ppp >= 7000) return "#c2410c";
+  if (ppp >= 5000) return "#b45309";
+  if (ppp >= 3500) return "#15803d";
+  if (ppp >= 2500) return "#0e7490";
+  return "#1d4ed8";
 }
 
 export const PPP_LEGEND = [
   { label: "1억+", color: "#b91c1c" },
-  { label: "7천~1억", color: "#ea580c" },
-  { label: "5~7천", color: "#d97706" },
-  { label: "3.5~5천", color: "#16a34a" },
-  { label: "2.5~3.5천", color: "#0891b2" },
-  { label: "~2.5천", color: "#2563eb" },
-  { label: "거래없음", color: "#9ca3af" },
+  { label: "7천~1억", color: "#c2410c" },
+  { label: "5~7천", color: "#b45309" },
+  { label: "3.5~5천", color: "#15803d" },
+  { label: "2.5~3.5천", color: "#0e7490" },
+  { label: "~2.5천", color: "#1d4ed8" },
+  { label: "거래없음", color: "#6b7280" },
 ];

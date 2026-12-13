@@ -74,18 +74,127 @@ export function resetAllFilters(f: FilterState): FilterState {
 }
 
 const EOK_KEYS = new Set(["priceMin", "priceMax", "askMin", "askMax"]);
+const NUMERIC_KEYS = new Set([
+  ...EOK_KEYS,
+  "areaMin",
+  "areaMax",
+  "gapMin",
+  "gapMax",
+  "householdsMin",
+  "householdsMax",
+  "yearMin",
+  "yearMax",
+  "stationMax",
+]);
+const SIGNED_KEYS = new Set(["gapMin", "gapMax"]);
+export const SORT_KEYS: SortKey[] = [
+  "price_desc",
+  "price_asc",
+  "ppp_desc",
+  "ask_asc",
+  "ask_desc",
+  "gap_asc",
+  "households_desc",
+  "year_desc",
+  "station_asc",
+  "trades_desc",
+];
+
+/** URL 값 하나를 화면 상태 값으로. 숫자가 아니거나 허용 범위를 벗어나면 null(기본값 사용). */
+function sanitizeParam(key: string, v: string): string | null {
+  if (NUMERIC_KEYS.has(key)) {
+    if (v.trim() === "") return null;
+    const n = Number(v);
+    if (!Number.isFinite(n) || (n < 0 && !SIGNED_KEYS.has(key))) return null;
+    return EOK_KEYS.has(key) ? String(n / 10000) : String(n);
+  }
+  if (key === "months") return /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 60 ? v : null;
+  if (key === "priceBasis") return v === "avg" || v === "latest" ? v : null;
+  if (key === "sort") return (SORT_KEYS as string[]).includes(v) ? v : null;
+  return v;
+}
 
 export function filtersFromParams(sp: Record<string, string | string[] | undefined>): FilterState {
   const out = { ...DEFAULT_FILTERS } as Record<string, string>;
   for (const key of Object.keys(DEFAULT_FILTERS)) {
     const v = sp[key];
-    if (typeof v === "string") out[key] = EOK_KEYS.has(key) ? String(Number(v) / 10000) : v;
+    if (typeof v !== "string") continue;
+    const clean = sanitizeParam(key, v);
+    if (clean != null) out[key] = clean;
   }
   if (typeof sp.regions !== "string" && typeof sp.sido === "string") {
     const str = (v: unknown) => (typeof v === "string" ? v : undefined);
     out.regions = serializeRegions(legacyRegion(sp.sido, str(sp.sigungu), str(sp.dong)));
   }
   return out as FilterState;
+}
+
+export type FilterIssue = {
+  group: string;
+  key: keyof FilterState;
+  message: string;
+  fix?: Partial<FilterState>;
+  fixLabel?: string;
+};
+
+const RANGE_PAIRS: [keyof FilterState, keyof FilterState, string][] = [
+  ["priceMin", "priceMax", "trade"],
+  ["askMin", "askMax", "ask"],
+  ["gapMin", "gapMax", "gap"],
+  ["areaMin", "areaMax", "area"],
+  ["householdsMin", "householdsMax", "households"],
+  ["yearMin", "yearMax", "year"],
+];
+const KEY_GROUP: Partial<Record<keyof FilterState, string>> = Object.fromEntries(
+  FILTER_GROUPS.flatMap((g) => g.keys.map((k) => [k, g.id])),
+);
+
+const trimNum = (n: number) => String(Math.round(n * 100) / 100);
+
+/** 결과를 0건으로 만들기 쉬운 입력 실수(단위·자릿수·최소>최대)를 찾아 고치는 방법과 함께 돌려줍니다. */
+export function filterIssues(f: FilterState): FilterIssue[] {
+  const issues: FilterIssue[] = [];
+  const n = (k: keyof FilterState) => (f[k] === "" ? null : Number(f[k]));
+  for (const key of NUMERIC_KEYS as Set<keyof FilterState>) {
+    const v = n(key);
+    if (v == null || !Number.isFinite(v)) continue;
+    const group = KEY_GROUP[key]!;
+    if (v < 0 && !SIGNED_KEYS.has(key)) {
+      issues.push({ group, key, message: "0 이상의 값을 입력하세요.", fix: { [key]: "" }, fixLabel: "지우기" });
+    } else if (EOK_KEYS.has(key) && v >= 1000) {
+      issues.push({
+        group,
+        key,
+        message: `억 단위로 입력합니다. ${v.toLocaleString("ko-KR")}억은 만원 단위로 입력한 값 같습니다.`,
+        fix: { [key]: trimNum(v / 10000) },
+        fixLabel: `${trimNum(v / 10000)}억으로 바꾸기`,
+      });
+    } else if ((key === "yearMin" || key === "yearMax") && v > 0 && v < 100) {
+      const full = v <= (new Date().getFullYear() % 100) ? 2000 + v : 1900 + v;
+      issues.push({ group, key, message: "연도는 4자리로 입력합니다.", fix: { [key]: String(full) }, fixLabel: `${full}년으로 바꾸기` });
+    } else if (key === "stationMax" && v > 0 && v <= 10) {
+      issues.push({
+        group,
+        key,
+        message: `m 단위로 입력합니다. ${v}m 이내 단지는 거의 없습니다.`,
+        fix: { stationMax: trimNum(v * 1000) },
+        fixLabel: `${v}km(${trimNum(v * 1000)}m)로 바꾸기`,
+      });
+    }
+  }
+  for (const [minKey, maxKey, group] of RANGE_PAIRS) {
+    const [lo, hi] = [n(minKey), n(maxKey)];
+    if (lo != null && hi != null && lo > hi) {
+      issues.push({
+        group,
+        key: minKey,
+        message: "최솟값이 최댓값보다 큽니다.",
+        fix: { [minKey]: f[maxKey], [maxKey]: f[minKey] },
+        fixLabel: "최소·최대 바꾸기",
+      });
+    }
+  }
+  return issues;
 }
 
 /** 화면 상태 → API 쿼리스트링 (가격은 억 → 만원 변환) */
