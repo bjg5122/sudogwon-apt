@@ -2,12 +2,13 @@
 
 import { useMemo } from "react";
 import { toPyeong } from "@/lib/format";
-import { DEFAULT_FILTERS, type FilterState, type Region } from "./types";
+import { FILTER_GROUPS, groupActive, groupReset, type FilterState, type Region } from "./types";
 
 type Props = {
   filters: FilterState;
   regions: Region[];
   onChange: (patch: Partial<FilterState>) => void;
+  onResetAll: () => void;
 };
 
 type Range = { label: string; min: string; max: string };
@@ -58,12 +59,40 @@ const STATION_PRESETS = [
 
 const MONTH_PRESETS = ["3", "6", "12", "24"];
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({
+  title,
+  hint,
+  active,
+  onReset,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  active?: boolean;
+  onReset?: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <section className="border-b border-gray-100 px-4 py-4">
-      <div className="mb-2 flex items-baseline justify-between">
-        <h3 className="text-sm font-bold text-gray-900">{title}</h3>
-        {hint && <span className="text-xs text-gray-400">{hint}</span>}
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
+          {title}
+          {active && <span className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-600" aria-label="적용됨" />}
+        </h3>
+        <div className="flex items-baseline gap-2">
+          {hint && <span className="text-xs text-gray-400">{hint}</span>}
+          {onReset && (
+            <button
+              type="button"
+              onClick={onReset}
+              disabled={!active}
+              aria-label={`${title} 초기화`}
+              className="rounded px-1.5 py-0.5 text-xs text-indigo-600 hover:bg-indigo-50 disabled:invisible"
+            >
+              초기화
+            </button>
+          )}
+        </div>
       </div>
       {children}
     </section>
@@ -142,7 +171,11 @@ function Presets({
   );
 }
 
-export default function FilterPanel({ filters: f, regions, onChange }: Props) {
+export default function FilterPanel({ filters: f, regions, onChange, onResetAll }: Props) {
+  const groups = Object.fromEntries(
+    FILTER_GROUPS.map((g) => [g.id, { active: groupActive(f, g), onReset: () => onChange(groupReset(g)) }]),
+  );
+  const activeGroups = FILTER_GROUPS.filter((g) => groups[g.id].active);
   const sidos = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of regions) m.set(r.sido, (m.get(r.sido) ?? 0) + r.count);
@@ -168,7 +201,39 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
 
   return (
     <div className="text-gray-800">
-      <Section title="지역">
+      <div className="sticky top-0 z-10 border-b border-gray-100 bg-white/95 px-4 py-2.5 backdrop-blur">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-gray-500">
+            {activeGroups.length ? `적용된 필터 ${activeGroups.length}개` : "적용된 필터 없음"}
+          </span>
+          <button
+            type="button"
+            onClick={onResetAll}
+            disabled={activeGroups.length === 0}
+            className="rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            전체 초기화
+          </button>
+        </div>
+        {activeGroups.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {activeGroups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={groups[g.id].onReset}
+                aria-label={`${g.label} 필터 해제`}
+                className="flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 hover:bg-indigo-100"
+              >
+                {g.label}
+                <span aria-hidden>×</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <Section title="지역" {...groups.region}>
         <div className="grid grid-cols-1 gap-2">
           <select aria-label="시/도" className={select} value={f.sido} onChange={(e) => onChange({ sido: e.target.value, sigungu: "", dong: "" })}>
             <option value="">수도권 전체</option>
@@ -204,7 +269,7 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
         </div>
       </Section>
 
-      <Section title="실거래가" hint="매매, 해제거래 제외">
+      <Section title="실거래가" hint="매매, 해제거래 제외" {...groups.trade}>
         <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500">
           <span className="w-14 shrink-0">최근</span>
           {MONTH_PRESETS.map((m) => (
@@ -226,11 +291,13 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
         <RangeInputs min={f.priceMin} max={f.priceMax} unit="억" step="0.5" onMin={(v) => onChange({ priceMin: v })} onMax={(v) => onChange({ priceMax: v })} />
       </Section>
 
-      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준">
+      <Section title="호가 (매매 매물)" hint="조건에 맞는 매물 기준" {...groups.ask}>
         <Presets presets={PRICE_PRESETS} min={f.askMin} max={f.askMax} onPick={(r) => onChange({ askMin: r.min, askMax: r.max })} />
         <RangeInputs min={f.askMin} max={f.askMax} unit="억" step="0.5" onMin={(v) => onChange({ askMin: v })} onMax={(v) => onChange({ askMax: v })} />
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
-          <span className="w-full">최근 실거래 대비 호가</span>
+      </Section>
+
+      <Section title="실거래 대비 호가 괴리" {...groups.gap}>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
           {GAP_PRESETS.map((p) => {
             const active = f.gapMin === p.min && f.gapMax === p.max;
             return (
@@ -241,11 +308,12 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
           })}
         </div>
         <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
-          괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 평형 조건이 함께 적용됩니다.
+          괴리 = 평형별 최저 호가 ÷ 같은 평형 최근 실거래 3건 평균 − 1. 호가 범위·평형 조건이 함께 적용되며,
+          이 항목을 초기화하면 괴리를 계산할 수 없는 단지(호가 또는 실거래 없음)도 다시 포함됩니다.
         </p>
       </Section>
 
-      <Section title="평형 / 전용면적" hint={areaHint}>
+      <Section title="평형 / 전용면적" hint={areaHint} {...groups.area}>
         <Presets presets={AREA_PRESETS} min={f.areaMin} max={f.areaMax} onPick={(r) => onChange({ areaMin: r.min, areaMax: r.max })} />
         <RangeInputs min={f.areaMin} max={f.areaMax} unit="㎡" onMin={(v) => onChange({ areaMin: v })} onMax={(v) => onChange({ areaMax: v })} />
         <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
@@ -253,17 +321,17 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
         </p>
       </Section>
 
-      <Section title="세대수">
+      <Section title="세대수" {...groups.households}>
         <Presets presets={HOUSEHOLD_PRESETS} min={f.householdsMin} max={f.householdsMax} onPick={(r) => onChange({ householdsMin: r.min, householdsMax: r.max })} />
         <RangeInputs min={f.householdsMin} max={f.householdsMax} unit="세대" onMin={(v) => onChange({ householdsMin: v })} onMax={(v) => onChange({ householdsMax: v })} />
       </Section>
 
-      <Section title="준공연도">
+      <Section title="준공연도" {...groups.year}>
         <Presets presets={YEAR_PRESETS} min={f.yearMin} max={f.yearMax} onPick={(r) => onChange({ yearMin: r.min, yearMax: r.max })} />
         <RangeInputs min={f.yearMin} max={f.yearMax} unit="년" placeholderMin="1970" placeholderMax={String(thisYear)} onMin={(v) => onChange({ yearMin: v })} onMax={(v) => onChange({ yearMax: v })} />
       </Section>
 
-      <Section title="가장 가까운 지하철역까지" hint="직선거리">
+      <Section title="가장 가까운 지하철역까지" hint="직선거리" {...groups.station}>
         <div className="flex flex-wrap gap-1.5">
           {STATION_PRESETS.map((p) => (
             <Chip key={p.label} active={f.stationMax === p.value} onClick={() => onChange({ stationMax: p.value })}>
@@ -286,10 +354,10 @@ export default function FilterPanel({ filters: f, regions, onChange }: Props) {
       <div className="px-4 py-4">
         <button
           type="button"
-          onClick={() => onChange({ ...DEFAULT_FILTERS })}
+          onClick={onResetAll}
           className="w-full rounded-md border border-gray-200 bg-white py-2 text-sm text-gray-600 hover:bg-gray-50"
         >
-          조건 초기화
+          전체 초기화
         </button>
       </div>
     </div>
