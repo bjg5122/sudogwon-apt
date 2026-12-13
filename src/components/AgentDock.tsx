@@ -2,7 +2,8 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AgentResult } from "@/lib/agent";
+import type { AgentResult, ClientAction } from "@/lib/agent";
+import { DEFAULT_BUDGET_INPUT, type BudgetInput } from "@/lib/budget";
 import { APPLY_FILTERS_EVENT, OPEN_DETAIL_EVENT, readExplorerFilters } from "@/lib/agentBridge";
 import { useCompareIds, useHome } from "@/lib/compare";
 import { formatPriceShort, formatType } from "@/lib/format";
@@ -15,6 +16,7 @@ type Turn =
 type Pos = { x: number; y: number };
 
 const NO_TURNS: Turn[] = [];
+const NO_IDS: number[] = [];
 const NO_POS: Pos | null = null;
 const MAX_TURNS = 60;
 const SIZE = 64;
@@ -61,7 +63,9 @@ export default function AgentDock() {
   const router = useRouter();
   const pathname = usePathname();
   const { setIds } = useCompareIds();
-  const { home } = useHome();
+  const { home, setHome } = useHome();
+  const [, setFavoriteIds] = useStored<number[]>("sudogwon-apt:favorites", NO_IDS);
+  const [, setBudgetInput] = useStored<BudgetInput>("sudogwon-apt:budget", DEFAULT_BUDGET_INPUT);
   const [turns, setTurns] = useStored<Turn[]>("sudogwon-apt:agent-chat", NO_TURNS);
   const [open, setOpen] = useStored<boolean>("sudogwon-apt:agent-open", false);
   const [savedPos, setSavedPos] = useStored<Pos | null>("sudogwon-apt:agent-pos", NO_POS);
@@ -127,6 +131,26 @@ export default function AgentDock() {
     if (pathname !== "/compare") router.push("/compare");
   };
 
+  const runClientAction = (a: ClientAction) => {
+    switch (a.type) {
+      case "set_home":
+        setHome({ id: a.id, name: a.name });
+        break;
+      case "clear_home":
+        setHome(null);
+        break;
+      case "open_detail":
+        openDetail(a.id);
+        break;
+      case "favorite":
+        setFavoriteIds((cur) => (a.remove ? cur.filter((id) => !a.ids.includes(id)) : [...cur, ...a.ids.filter((id) => !cur.includes(id))]));
+        break;
+      case "set_budget":
+        setBudgetInput((cur) => ({ ...DEFAULT_BUDGET_INPUT, ...cur, ...a.input }));
+        break;
+    }
+  };
+
   const send = async (text: string) => {
     const content = text.trim();
     if (!content || busy) return;
@@ -144,6 +168,7 @@ export default function AgentDock() {
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       const result = data as AgentResult;
       setTurns((t) => [...t, { role: "assistant" as const, content: result.reply, result }].slice(-MAX_TURNS));
+      for (const a of result.clientActions ?? []) runClientAction(a);
       if (result.action === "compare" && result.compareIds.length) goCompare(result.compareIds);
       else if (result.action === "search") applyFilters(result.filters);
     } catch (e) {
@@ -214,8 +239,22 @@ export default function AgentDock() {
                 </p>
               ) : (
                 <div key={i} className={`max-w-[95%] rounded-lg px-3 py-2 ${t.error ? "bg-rose-50 text-rose-800" : "bg-gray-100 text-gray-900"}`}>
-                  <p>{t.content}</p>
-                  {t.result && t.result.action !== "chat" && (
+                  <p className="whitespace-pre-wrap">{t.content}</p>
+                  {t.result && t.result.action === "chat" && (t.result.toolsUsed?.length ?? 0) > 0 && (
+                    <p className="mt-1 text-[10px] text-gray-400">
+                      사용한 도구: {t.result.toolsUsed.join(", ")} · {t.result.provider}
+                    </p>
+                  )}
+                  {t.result && t.result.action !== "chat" && t.result.top.length === 0 && t.result.action === "compare" && (
+                    <button
+                      type="button"
+                      onClick={() => goCompare(t.result!.compareIds)}
+                      className="mt-2 min-h-8 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      비교 페이지 열기
+                    </button>
+                  )}
+                  {t.result && t.result.action !== "chat" && t.result.top.length > 0 && (
                     <div className="mt-2 space-y-1.5 text-xs">
                       <p className="font-semibold">
                         {t.result.count >= 3000 ? "3,000개 이상" : `${t.result.count.toLocaleString("ko-KR")}개`} 단지
@@ -256,7 +295,10 @@ export default function AgentDock() {
                           </button>
                         )}
                       </div>
-                      <p className="text-[10px] text-gray-400">{t.result.provider}</p>
+                      <p className="text-[10px] text-gray-400">
+                        {(t.result.toolsUsed?.length ?? 0) > 0 && `사용한 도구: ${t.result.toolsUsed.join(", ")} · `}
+                        {t.result.provider}
+                      </p>
                     </div>
                   )}
                 </div>

@@ -17,7 +17,8 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className={`${notoSansKr.variable} h-full antialiased`}>
-      <body className="h-full">
+      {/* 브라우저 확장 프로그램이 body에 속성을 추가해 생기는 불일치 경고를 무시합니다. */}
+      <body className="h-full" suppressHydrationWarning>
         {children}
         <AgentDock />
       </body>
