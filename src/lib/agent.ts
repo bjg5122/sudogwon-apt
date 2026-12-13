@@ -1,4 +1,5 @@
 import { DEFAULT_FILTERS, filtersFromParams, filtersToQuery, SORT_KEYS, type FilterState } from "@/components/types";
+import { describeForModel, lookupComplexes, summarizeComplex } from "./complexLookup";
 import { getRegions, parseFilters, searchComplexes, type ComplexRow } from "./query";
 import { serializeRegions, type RegionToken } from "./regions";
 
@@ -22,7 +23,10 @@ type Plan = {
   regions?: { sido?: string; sigungu?: string; dong?: string }[] | null;
   filters?: Record<string, unknown> | null;
   compareCount?: number | null;
+  lookup?: string[] | null;
 };
+
+const MAX_LOOKUP_ROUNDS = 2;
 
 const NUMERIC_FIELDS: { key: keyof FilterState; desc: string }[] = [
   { key: "priceMin", desc: "실거래가 하한, 억 단위 숫자 (예: 9.5)" },
@@ -54,14 +58,15 @@ const SORT_DESC: Record<string, string> = {
   trades_desc: "거래 많은순",
 };
 
-function systemPrompt(current: FilterState, sigunguBySido: Map<string, string[]>) {
+function systemPrompt(current: FilterState, sigunguBySido: Map<string, string[]>, home: object | null) {
   const regionList = [...sigunguBySido].map(([sido, list]) => `- ${sido}: ${list.join(", ")}`).join("\n");
-  return `너는 한국 수도권 아파트 단지 탐색 앱의 대화 도우미다. 사용자가 한국어로 말한 조건을 앱의 검색 조건으로 바꾼다.
+  return `너는 한국 수도권 아파트 단지 탐색 앱의 대화 도우미다. 사용자가 한국어로 말한 조건을 앱의 검색 조건으로 바꾸고, 필요하면 단지 시세를 근거로 조언한다.
 반드시 아래 형식의 JSON 객체 하나만 출력한다. 설명 문장이나 코드 블록은 쓰지 않는다.
 
 {
-  "reply": "사용자에게 보여줄 한두 문장. 어떤 조건으로 찾는지 한국어로 요약",
-  "action": "search | compare | chat",
+  "reply": "사용자에게 보여줄 한국어 답. 보통 한두 문장, 시세를 근거로 계산했으면 기준 가격과 계산을 2~4문장으로 설명",
+  "action": "search | compare | chat | lookup",
+  "lookup": ["시세를 조회할 단지 이름"] 또는 null,
   "mode": "replace | merge",
   "regions": [{"sido": "시도 정식명칭", "sigungu": "시군구(선택)", "dong": "읍면동(선택)"}] 또는 null,
   "filters": { 아래 필드 중 필요한 것만, 값은 숫자 또는 null },
@@ -74,6 +79,9 @@ function systemPrompt(current: FilterState, sigunguBySido: Map<string, string[]>
 - merge일 때 filters에는 바꿀 필드만 넣고, 조건을 없애려면 그 필드를 null로 넣는다. regions를 바꾸지 않으면 regions는 null.
 - regions는 아래 목록에 있는 이름만 쓴다. "강남3구"=강남구·서초구·송파구, "마용성"=마포구·용산구·성동구, "노도강"=노원구·도봉구·강북구, "서울 전체"는 sigungu 없이 sido만.
 - 가격은 억 단위 숫자다. "15억 이하"→priceMax 15, "10억대"→priceMin 10, priceMax 11. 호가를 말하면 askMin/askMax, 그 외 가격은 실거래가 priceMin/priceMax.
+- 사용자가 특정 단지(지금 사는 집, 비교 대상 등)의 가격을 기준으로 말하면, 그 단지 시세가 아래 "우리집"이나 대화에 이미 주어지지 않은 경우 action "lookup"으로 단지 이름을 요청한다. 그러면 앱이 실거래 요약을 돌려준다.
+- 조회 결과를 받으면 그 수치로 계산해 답한다. 층·평형을 말했으면 같은 평형, 비슷한 층의 최근 거래를 우선한다. 예: 기준 8.3억의 1.5배 → 약 12.5억, 범위는 대략 ±1억(11.5~13.5억)으로 잡고 action "search"로 priceMin/priceMax를 넣는다.
+- 시세를 모른다고 답하지 않는다. 조회해도 거래가 없을 때만 그렇다고 말하고 가격을 물어본다.
 - 사용자가 말하지 않은 조건은 지어내지 않는다.
 - sort는 정렬 기준 키 하나 또는 null.
 
@@ -96,7 +104,10 @@ ${NUMERIC_FIELDS.map((f) => `- ${f.key}: ${f.desc}`).join("\n")}
 ${regionList}
 
 현재 적용된 조건(JSON, 가격은 억)
-${JSON.stringify(compactFilters(current))}`;
+${JSON.stringify(compactFilters(current))}
+
+사용자가 등록한 우리집(사용자가 "우리집", "지금 집"이라고 하면 이 단지다)
+${home ? JSON.stringify(home) : "등록 안 함"}`;
 }
 
 function compactFilters(f: FilterState) {
@@ -207,7 +218,21 @@ function applyPlan(plan: Plan, current: FilterState, regionRows: ReturnType<type
   return { filters, unmatched };
 }
 
-export async function runAgent(messages: ChatMessage[], current: FilterState): Promise<AgentResult> {
+async function callModel(system: string, messages: ChatMessage[]) {
+  const errors: string[] = [];
+  const order = process.env.AGENT_PROVIDER === "ollama" ? [callOllama, callGemini] : [callGemini, callOllama];
+  for (const call of order) {
+    try {
+      return await call(system, messages);
+    } catch (e) {
+      errors.push((e as Error).message);
+      console.warn(`[agent] ${call.name} 실패: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`대화 모델을 호출하지 못했습니다: ${errors.join(" / ")}`);
+}
+
+export async function runAgent(messages: ChatMessage[], current: FilterState, homeId?: number | null): Promise<AgentResult> {
   const regionRows = getRegions();
   const sigunguBySido = new Map<string, string[]>();
   for (const r of regionRows) {
@@ -215,25 +240,26 @@ export async function runAgent(messages: ChatMessage[], current: FilterState): P
     if (!list.includes(r.sigungu)) list.push(r.sigungu);
     sigunguBySido.set(r.sido, list);
   }
-  const system = systemPrompt(current, sigunguBySido);
-  const recent = messages.slice(-8);
+  const home = homeId ? summarizeComplex(homeId) : null;
+  const system = systemPrompt(current, sigunguBySido, home ? describeForModel(home) : null);
+  const convo = messages.slice(-8);
 
-  const errors: string[] = [];
-  let out: { plan: Plan; provider: string } | null = null;
-  const order = process.env.AGENT_PROVIDER === "ollama" ? [callOllama, callGemini] : [callGemini, callOllama];
-  for (const call of order) {
-    try {
-      out = await call(system, recent);
-      break;
-    } catch (e) {
-      errors.push((e as Error).message);
-      console.warn(`[agent] ${call.name} 실패: ${(e as Error).message}`);
-    }
+  let out = await callModel(system, convo);
+  for (let round = 0; round < MAX_LOOKUP_ROUNDS && out.plan.action === "lookup"; round++) {
+    const names = (out.plan.lookup ?? []).filter((n) => typeof n === "string" && n.trim()).slice(0, 3);
+    const results = names.map((n) => ({ 요청: n, 후보: lookupComplexes(n).map(describeForModel) }));
+    convo.push(
+      { role: "assistant", content: JSON.stringify(out.plan) },
+      {
+        role: "user",
+        content: `[앱의 단지 조회 결과]\n${JSON.stringify(results)}\n위 수치를 근거로 내 처음 질문에 다시 답해줘. 후보가 여러 개면 가장 알맞은 단지를 골라 reply에 어떤 단지·평형 기준인지 밝혀줘. action은 lookup이 아닌 것으로.`,
+      },
+    );
+    out = await callModel(system, convo);
   }
-  if (!out) throw new Error(`대화 모델을 호출하지 못했습니다: ${errors.join(" / ")}`);
 
   const { plan, provider } = out;
-  const action = plan.action === "compare" ? "compare" : plan.action === "chat" ? "chat" : "search";
+  const action = plan.action === "compare" ? "compare" : plan.action === "search" ? "search" : "chat";
   if (action === "chat") {
     return { reply: plan.reply || "무엇을 찾을지 조건을 말씀해 주세요.", filters: current, action, count: 0, top: [], compareIds: [], provider, unmatchedRegions: [] };
   }

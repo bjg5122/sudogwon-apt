@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentResult } from "@/lib/agent";
 import { APPLY_FILTERS_EVENT, OPEN_DETAIL_EVENT, readExplorerFilters } from "@/lib/agentBridge";
-import { useCompareIds } from "@/lib/compare";
+import { useCompareIds, useHome } from "@/lib/compare";
 import { formatPriceShort, formatType } from "@/lib/format";
 import { useStored } from "@/lib/useStored";
 import { filtersToQuery, type FilterState } from "./types";
@@ -61,6 +61,7 @@ export default function AgentDock() {
   const router = useRouter();
   const pathname = usePathname();
   const { setIds } = useCompareIds();
+  const { home } = useHome();
   const [turns, setTurns] = useStored<Turn[]>("sudogwon-apt:agent-chat", NO_TURNS);
   const [open, setOpen] = useStored<boolean>("sudogwon-apt:agent-open", false);
   const [savedPos, setSavedPos] = useStored<Pos | null>("sudogwon-apt:agent-pos", NO_POS);
@@ -137,7 +138,7 @@ export default function AgentDock() {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.map(({ role, content }) => ({ role, content })), filters: readExplorerFilters() }),
+        body: JSON.stringify({ messages: next.map(({ role, content }) => ({ role, content })), filters: readExplorerFilters(), homeId: home?.id ?? null }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);

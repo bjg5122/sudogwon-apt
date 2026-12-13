@@ -2,7 +2,7 @@ import { DEFAULT_FILTERS, type FilterState } from "@/components/types";
 import { runAgent, type ChatMessage } from "@/lib/agent";
 
 export async function POST(request: Request) {
-  let body: { messages?: ChatMessage[]; filters?: Partial<FilterState> };
+  let body: { messages?: ChatMessage[]; filters?: Partial<FilterState>; homeId?: number | null };
   try {
     body = await request.json();
   } catch {
@@ -15,7 +15,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "질문을 입력하세요." }, { status: 400 });
   }
   try {
-    const result = await runAgent(messages, { ...DEFAULT_FILTERS, ...body.filters });
+    const homeId = Number.isInteger(body.homeId) && Number(body.homeId) > 0 ? Number(body.homeId) : null;
+    const result = await runAgent(messages, { ...DEFAULT_FILTERS, ...body.filters }, homeId);
     return Response.json(result);
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });
