@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Noto_Sans_KR } from "next/font/google";
+import AgentDock from "@/components/AgentDock";
 import "./globals.css";
 
 const notoSansKr = Noto_Sans_KR({
@@ -16,7 +17,11 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className={`${notoSansKr.variable} h-full antialiased`}>
-      <body className="h-full">{children}</body>
+      {/* 브라우저 확장 프로그램이 body에 속성을 추가해 생기는 불일치 경고를 무시합니다. */}
+      <body className="h-full" suppressHydrationWarning>
+        {children}
+        <AgentDock />
+      </body>
     </html>
   );
 }

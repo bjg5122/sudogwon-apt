@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useHome } from "@/lib/compare";
 import { formatArea, formatAskRange, formatDate, formatDistance, formatGap, formatPrice, formatPriceShort, gapClass } from "@/lib/format";
 
 type Detail = {
@@ -97,6 +98,7 @@ export default function ComplexDetail({
   const [data, setData] = useState<{ id: number; detail: Detail | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const closeBtn = useRef<HTMLButtonElement>(null);
+  const { home, setHome } = useHome();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -163,6 +165,18 @@ export default function ComplexDetail({
                 }`}
               >
                 {favorite ? "★" : "☆"}
+              </button>
+            )}
+            {c && (
+              <button
+                type="button"
+                onClick={() => setHome(home?.id === c.id ? null : { id: c.id, name: c.name })}
+                aria-pressed={home?.id === c.id}
+                className={`min-h-9 rounded-md border px-2.5 text-xs whitespace-nowrap ${
+                  home?.id === c.id ? "border-amber-300 bg-amber-50 font-semibold text-amber-800" : "border-gray-200 text-gray-700 hover:bg-amber-50"
+                }`}
+              >
+                {home?.id === c.id ? "우리집 ✓" : "우리집으로 등록"}
               </button>
             )}
             {c && (
