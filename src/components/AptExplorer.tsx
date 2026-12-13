@@ -7,7 +7,7 @@ import { computeBudget, DEFAULT_BUDGET_INPUT, type BudgetInput } from "@/lib/bud
 import { MAX_COMPARE, useCompareIds } from "@/lib/compare";
 import { formatPrice } from "@/lib/format";
 import { useStored } from "@/lib/useStored";
-import AgentPanel from "./AgentPanel";
+import { APPLY_FILTERS_EVENT, OPEN_DETAIL_EVENT, publishExplorerFilters } from "@/lib/agentBridge";
 import BudgetPanel from "./BudgetPanel";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
@@ -191,6 +191,18 @@ export default function AptExplorer({
     },
     [query, view],
   );
+
+  useEffect(() => publishExplorerFilters(filters), [filters]);
+  useEffect(() => {
+    const onApply = (e: Event) => setFilters((e as CustomEvent<FilterState>).detail);
+    const onDetail = (e: Event) => openDetail((e as CustomEvent<number>).detail);
+    window.addEventListener(APPLY_FILTERS_EVENT, onApply);
+    window.addEventListener(OPEN_DETAIL_EVENT, onDetail);
+    return () => {
+      window.removeEventListener(APPLY_FILTERS_EVENT, onApply);
+      window.removeEventListener(OPEN_DETAIL_EVENT, onDetail);
+    };
+  }, [openDetail]);
 
   const closeDetail = useCallback(() => {
     if (detailPushed.current) {
@@ -573,8 +585,6 @@ export default function AptExplorer({
           </div>
         </div>
       )}
-
-      {detailId == null && <AgentPanel filters={filters} onApply={setFilters} onOpenDetail={openDetail} />}
 
       {detailId != null && (
         <ComplexDetail id={detailId} onClose={closeDetail} favorite={favorites.has(detailId)} onToggleFavorite={() => toggleFavorite(detailId)} />
