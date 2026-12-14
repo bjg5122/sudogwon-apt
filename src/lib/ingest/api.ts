@@ -9,10 +9,10 @@ const MOLIT_TRADE_URL =
   process.env.MOLIT_TRADE_URL ||
   "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade";
 const KAPT_LIST_URL =
-  process.env.KAPT_LIST_URL || "https://apis.data.go.kr/1613000/AptListService3/getSigunguAptList3";
+  process.env.KAPT_LIST_URL || "https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4";
 const KAPT_BASIC_URL =
   process.env.KAPT_BASIC_URL ||
-  "https://apis.data.go.kr/1613000/AptBasisInfoServiceV4/getAphusBassInfoV4";
+  "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5";
 
 type Options = {
   serviceKey: string;
@@ -99,14 +99,14 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
         info = {};
       }
     }
-    const usedate = str(info.kaptUsedate);
+    const usedate = str(info.kaptUsedate).replace(/\D/g, "");
     return {
       kaptCode,
       kaptName: str(row.kaptName),
       bjdCode: str(row.bjdCode || info.bjdCode),
       // 시 아래 구가 있는 지역은 as3=구, as4=동 이므로 동/가/리/읍/면으로 끝나는 값을 고릅니다.
       dong: [str(row.as3), str(row.as4)].filter((v) => /(동|가|리|읍|면)$/.test(v)).pop() ?? "",
-      households: num(info.kaptdaCnt),
+      households: num(info.kaptdaCnt) ?? num(info.hoCnt),
       buildings: num(info.kaptDongCnt),
       approvalDate: usedate.length >= 8 ? `${usedate.slice(0, 4)}-${usedate.slice(4, 6)}-${usedate.slice(6, 8)}` : null,
       address: str(info.kaptAddr) || null,
