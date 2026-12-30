@@ -62,7 +62,8 @@ export default function DataUpdate() {
       if (res.status === 403) throw new Error(data.error);
       if (res.status === 409) setError(data.reason ?? "이미 업데이트 중입니다.");
       wasRunning.current = true;
-      setS((prev) => ({ ...(prev ?? data), ...data, running: true }));
+      if (res.status === 202) setS((prev) => ({ ...(prev ?? data), ...data, running: true, startedAt: new Date().toISOString() }));
+      else setS((prev) => ({ ...(prev ?? data), ...data }));
     } catch (e) {
       setError((e as Error).message || "업데이트를 시작하지 못했습니다.");
     }
@@ -138,7 +139,8 @@ export default function DataUpdate() {
           {s.finishedAt && (
             <p className="mt-2 text-xs text-gray-500">
               {fmt.format(new Date(s.finishedAt))} {s.trigger ? TRIGGER[s.trigger] : ""}
-              {s.summary &&
+              {s.status === "done" &&
+                s.summary &&
                 ` · 단지 ${s.summary.complexes.toLocaleString("ko-KR")}개 · 거래 ${s.summary.trades.toLocaleString("ko-KR")}건 · 기본정보 ${s.summary.basicFilled.toLocaleString("ko-KR")}개 · 좌표 ${s.summary.geocoded.toLocaleString("ko-KR")}개`}
             </p>
           )}

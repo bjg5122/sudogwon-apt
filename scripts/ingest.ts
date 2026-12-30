@@ -101,7 +101,7 @@ async function runUpdate(trigger: UpdateTrigger) {
     console.log("이미 다른 업데이트가 실행 중이라 종료합니다.");
     return;
   }
-  writeUpdateState({ status: "running", trigger, startedAt: new Date().toISOString(), finishedAt: undefined, error: undefined, warnings: [] });
+  writeUpdateState({ status: "running", trigger, startedAt: new Date().toISOString(), finishedAt: undefined, error: undefined, warnings: [], summary: undefined });
   const db = openDb();
   try {
     const serviceKey = process.env.DATA_GO_KR_SERVICE_KEY;
