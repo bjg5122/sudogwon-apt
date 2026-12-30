@@ -82,9 +82,34 @@ function recentMonths(n: number, now = new Date()) {
   return out;
 }
 
-// K-apt 서버 장애가 이어지면 호출마다 재시도로 시간과 일일 한도를 낭비하므로 중단합니다.
+// K-apt 서버는 HTTP_ERROR(04)를 간헐적으로 냅니다. 연속 실패가 쌓이면 잠시 쉬었다가 재개하고,
+// 그래도 계속되거나 한도 초과(22)이면 이번 실행에서는 기본정보 호출을 멈춥니다.
 const BASIC_FAIL_LIMIT = 20;
+const BASIC_PAUSE_MS = 120_000;
+const BASIC_MAX_PAUSES = 5;
 let basicFailStreak = 0;
+let basicPauses = 0;
+let basicPause: Promise<void> | null = null;
+let basicStopped = false;
+
+async function onBasicFailure(opts: Options, err: Error) {
+  if (/API 오류 22/.test(err.message)) {
+    if (!basicStopped) opts.log?.(`  ! 기본정보 일일 한도 초과 응답 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
+    basicStopped = true;
+    return;
+  }
+  if (++basicFailStreak < BASIC_FAIL_LIMIT || basicPause) return;
+  if (++basicPauses > BASIC_MAX_PAUSES) {
+    if (!basicStopped) opts.log?.(`  ! 기본정보 장애 지속 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
+    basicStopped = true;
+    return;
+  }
+  opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — ${BASIC_PAUSE_MS / 1000}초 쉬고 재개합니다(${basicPauses}/${BASIC_MAX_PAUSES}).`);
+  basicPause = new Promise((r) => setTimeout(r, BASIC_PAUSE_MS)).then(() => {
+    basicFailStreak = 0;
+    basicPause = null;
+  });
+}
 
 // 기본정보 API 는 하루(한국 시간 자정 초기화) 호출 한도가 있어, 사용량을 파일에 남겨 여러 번 실행해도 넘지 않게 합니다.
 const BASIC_DAILY_LIMIT = Number(process.env.KAPT_BASIC_DAILY_LIMIT ?? 4800);
@@ -114,7 +139,7 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
   if (!list) {
     try {
       list = await callAllPages(KAPT_LIST_URL, opts.serviceKey, { sigunguCode: region.code });
-      fs.writeFileSync(listCacheFile, JSON.stringify(list));
+      if (list.length) fs.writeFileSync(listCacheFile, JSON.stringify(list));
     } catch (err) {
       // K-apt 장애 시에도 실거래가만으로 단지를 만들 수 있도록 계속 진행합니다.
       opts.log?.(`  ! 단지목록 실패 ${region.code}: ${(err as Error).message}`);
@@ -127,7 +152,8 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
   const result = await mapLimit(list, 4, async (row) => {
     const kaptCode = str(row.kaptCode);
     let info = cache[kaptCode];
-    if (!info && (basicFailStreak >= BASIC_FAIL_LIMIT || !takeBasicBudget(opts))) {
+    if (!info && basicPause) await basicPause;
+    if (!info && (basicStopped || !takeBasicBudget(opts))) {
       info = {};
     } else if (!info) {
       try {
@@ -143,9 +169,7 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
         basicFailStreak = 0;
       } catch (err) {
         opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
-        if (++basicFailStreak === BASIC_FAIL_LIMIT) {
-          opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
-        }
+        await onBasicFailure(opts, err as Error);
         info = {};
       }
     }
