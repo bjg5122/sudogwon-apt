@@ -199,18 +199,38 @@ async function callOllama(system: string, messages: ChatMessage[]) {
   return { plan: extractJson(json.message?.content ?? ""), provider: `로컬(${model})` };
 }
 
+function geminiReason(message: string) {
+  if (message.includes("GEMINI_API_KEY 없음")) return "제미나이 키가 설정되어 있지 않습니다";
+  if (/HTTP 429/.test(message)) return "제미나이 무료 요청 한도를 잠시 넘었습니다";
+  if (/HTTP 40[013]/.test(message)) return "제미나이 키가 올바르지 않거나 권한이 없습니다";
+  if (/HTTP 5\d\d/.test(message)) return "제미나이 서버가 일시적으로 붐빕니다";
+  if (/timeout|aborted/i.test(message)) return "제미나이 응답이 너무 늦습니다";
+  if (/JSON/.test(message)) return "제미나이 답을 읽지 못했습니다";
+  return "제미나이에 연결하지 못했습니다";
+}
+
+function ollamaReason(message: string) {
+  if (/fetch failed|ECONNREFUSED/i.test(message)) return "로컬 모델(올라마)이 꺼져 있습니다. 도우미 창 위쪽의 ‘로컬 모델’ 스위치로 켠 뒤 다시 보내 주세요";
+  if (/HTTP 404/.test(message)) return `로컬 모델 ${process.env.OLLAMA_MODEL || "qwen2.5:7b"}이 올라마에 설치되어 있지 않습니다`;
+  if (/timeout|aborted/i.test(message)) return "로컬 모델 응답이 너무 늦습니다. 잠시 후 다시 시도해 주세요";
+  if (/JSON/.test(message)) return "로컬 모델 답을 읽지 못했습니다. 다시 한 번 보내 주세요";
+  return "로컬 모델(올라마)에서도 답을 받지 못했습니다";
+}
+
 async function callModel(system: string, messages: ChatMessage[]) {
-  const errors: string[] = [];
+  const errors = new Map<string, string>();
   const order = process.env.AGENT_PROVIDER === "ollama" ? [callOllama, callGemini] : [callGemini, callOllama];
   for (const call of order) {
     try {
       return await call(system, messages);
     } catch (e) {
-      errors.push((e as Error).message);
+      errors.set(call.name, (e as Error).message);
       console.warn(`[agent] ${call.name} 실패: ${(e as Error).message}`);
     }
   }
-  throw new Error(`대화 모델을 호출하지 못했습니다: ${errors.join(" / ")}`);
+  const gemini = geminiReason(errors.get(callGemini.name) ?? "");
+  const ollama = ollamaReason(errors.get(callOllama.name) ?? "");
+  throw new Error(`${gemini}. ${ollama}.`);
 }
 
 function applyPlan(plan: Plan, current: FilterState, regionRows: ReturnType<typeof getRegions>) {
