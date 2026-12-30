@@ -87,7 +87,6 @@ const BASIC_FAIL_LIMIT = 20;
 let basicFailStreak = 0;
 
 // 기본정보 API 는 하루(한국 시간 자정 초기화) 호출 한도가 있어, 사용량을 파일에 남겨 여러 번 실행해도 넘지 않게 합니다.
-// 재시도 1회까지 한 번의 조회로 세므로 한도보다 조금 낮게 잡습니다.
 const BASIC_DAILY_LIMIT = Number(process.env.KAPT_BASIC_DAILY_LIMIT ?? 4800);
 const kstDate = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
 let basicUsage: { date: string; count: number } | null = null;
@@ -132,7 +131,12 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
       info = {};
     } else if (!info) {
       try {
-        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 1);
+        // 재시도도 한도에 들어가므로 한 번씩 한도를 확인하며 다시 부릅니다.
+        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 0).catch(async (err) => {
+          if (!takeBasicBudget(opts)) throw err;
+          await new Promise((r) => setTimeout(r, 1000));
+          return callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 0);
+        });
         info = (body.item ?? body.items[0] ?? {}) as Record<string, unknown>;
         cache[kaptCode] = info;
         if (++fetched % 200 === 0) fs.writeFileSync(cacheFile, JSON.stringify(cache));

@@ -39,7 +39,10 @@ export async function callDataGoKr(
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       await throttle();
-      const res = await fetch(full, { headers: { Accept: "application/json, application/xml" } });
+      const res = await fetch(full, {
+        headers: { Accept: "application/json, application/xml" },
+        signal: AbortSignal.timeout(30_000),
+      });
       const text = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
       const doc = text.trim().startsWith("{") ? JSON.parse(text) : xml.parse(text);
