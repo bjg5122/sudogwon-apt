@@ -8,6 +8,7 @@ import { APPLY_FILTERS_EVENT, OPEN_DETAIL_EVENT, readExplorerFilters } from "@/l
 import { useCompareIds, useHome } from "@/lib/compare";
 import { formatPriceShort, formatType } from "@/lib/format";
 import { useStored } from "@/lib/useStored";
+import OllamaSwitch from "./OllamaSwitch";
 import { filtersToQuery, type FilterState } from "./types";
 
 type Turn =
@@ -215,6 +216,7 @@ export default function AgentDock() {
               </button>
             </div>
           </div>
+          <OllamaSwitch />
 
           <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-sm" aria-live="polite">
             {turns.length === 0 && (
