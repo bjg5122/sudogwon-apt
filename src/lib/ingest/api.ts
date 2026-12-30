@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { LawdCode } from "../../data/lawd-codes";
 import { callAllPages, callDataGoKr } from "./datagokr";
-import type { ComplexInput, Dataset, TradeInput } from "./types";
+import type { ComplexInput, Dataset, IngestReport, TradeInput } from "./types";
 
 // 엔드포인트는 data.go.kr 의 서비스 개편에 대비해 환경변수로 바꿀 수 있습니다.
 const MOLIT_TRADE_URL =
@@ -91,6 +91,14 @@ let basicFailStreak = 0;
 let basicPauses = 0;
 let basicPause: Promise<void> | null = null;
 let basicStopped = false;
+const report: IngestReport = {
+  basicFailed: 0,
+  basicOutage: false,
+  basicBudgetExhausted: false,
+  basicMissing: 0,
+  listFailedRegions: [],
+  geocodeEnabled: false,
+};
 
 async function onBasicFailure(opts: Options, err: Error) {
   if (/API 오류 22/.test(err.message)) {
@@ -102,6 +110,7 @@ async function onBasicFailure(opts: Options, err: Error) {
   if (++basicPauses > BASIC_MAX_PAUSES) {
     if (!basicStopped) opts.log?.(`  ! 기본정보 장애 지속 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
     basicStopped = true;
+    report.basicOutage = true;
     return;
   }
   opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — ${BASIC_PAUSE_MS / 1000}초 쉬고 재개합니다(${basicPauses}/${BASIC_MAX_PAUSES}).`);
@@ -125,6 +134,7 @@ function takeBasicBudget(opts: Options) {
   if (basicUsage.count >= BASIC_DAILY_LIMIT) {
     if (!budgetLogged) opts.log?.(`  ! 기본정보 오늘(${today}) 한도 ${BASIC_DAILY_LIMIT}건 소진 — 나머지는 다음 실행에서 이어 받습니다.`);
     budgetLogged = true;
+    report.basicBudgetExhausted = true;
     return false;
   }
   budgetLogged = false;
@@ -143,6 +153,7 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
     } catch (err) {
       // K-apt 장애 시에도 실거래가만으로 단지를 만들 수 있도록 계속 진행합니다.
       opts.log?.(`  ! 단지목록 실패 ${region.code}: ${(err as Error).message}`);
+      report.listFailedRegions.push(`${region.sido} ${region.sigungu}`);
       return [];
     }
   }
@@ -169,6 +180,7 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
         basicFailStreak = 0;
       } catch (err) {
         opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
+        report.basicFailed++;
         await onBasicFailure(opts, err as Error);
         info = {};
       }
@@ -328,8 +340,10 @@ export async function buildApiDataset(opts: Options): Promise<Dataset> {
     });
     fs.writeFileSync(geoCacheFile, JSON.stringify(geoCache));
     const missingBasic = kapts.filter((k) => k.households == null && k.approvalDate == null).length;
+    report.basicMissing += missingBasic;
     opts.log?.(`  단지 ${regionComplexes.length}개, 거래 ${trades.length}건, 기본정보 미수집 ${missingBasic}개`);
     complexes.push(...regionComplexes);
   }
-  return { source: "api", complexes };
+  report.geocodeEnabled = Boolean(opts.kakaoRestKey);
+  return { source: "api", complexes, report };
 }

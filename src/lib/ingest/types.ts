@@ -35,7 +35,18 @@ export type ComplexInput = {
   listings?: ListingInput[];
 };
 
+/** API 적재 중 일부만 실패한 내용. 화면의 업데이트 안내에 씁니다. */
+export type IngestReport = {
+  basicFailed: number; // 이번 실행에서 받지 못한 기본정보(장애)
+  basicOutage: boolean; // 장애가 이어져 기본정보 호출을 도중에 멈춤
+  basicBudgetExhausted: boolean;
+  basicMissing: number; // 단지목록 기준 아직 기본정보가 없는 단지
+  listFailedRegions: string[];
+  geocodeEnabled: boolean;
+};
+
 export type Dataset = {
   source: "sample" | "api";
   complexes: ComplexInput[];
+  report?: IngestReport;
 };

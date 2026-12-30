@@ -11,6 +11,7 @@ import { APPLY_FILTERS_EVENT, OPEN_DETAIL_EVENT, publishExplorerFilters } from "
 import BudgetPanel from "./BudgetPanel";
 import ComplexDetail from "./ComplexDetail";
 import ComplexList from "./ComplexList";
+import DataUpdate from "./DataUpdate";
 import FilterPanel from "./FilterPanel";
 import {
   FILTER_GROUPS,
@@ -392,8 +393,11 @@ export default function AptExplorer({
               </span>
             )}
           </div>
-          <div className="hidden text-xs text-gray-500 xl:block">
-            국토교통부 실거래가 · K-apt 단지정보 · 호가 {meta?.listing_sources?.includes("sample") ? "(샘플)" : meta?.listing_sources || "-"}
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="hidden text-xs text-gray-500 2xl:block">
+              국토교통부 실거래가 · K-apt 단지정보 · 호가 {meta?.listing_sources?.includes("sample") ? "(샘플)" : meta?.listing_sources || "-"}
+            </div>
+            <DataUpdate />
           </div>
         </header>
 
