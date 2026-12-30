@@ -139,7 +139,7 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
         });
         info = (body.item ?? body.items[0] ?? {}) as Record<string, unknown>;
         cache[kaptCode] = info;
-        if (++fetched % 200 === 0) fs.writeFileSync(cacheFile, JSON.stringify(cache));
+        if (++fetched % 50 === 0) fs.writeFileSync(cacheFile, JSON.stringify(cache));
         basicFailStreak = 0;
       } catch (err) {
         opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
