@@ -41,4 +41,7 @@ yarn-error.log*
 next-env.d.ts
 data/*.db*
 data/cache/
+data/logs/
+data/update-state.json
+data/update.lock
 !.env.example

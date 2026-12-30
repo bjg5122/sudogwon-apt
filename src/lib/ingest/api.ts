@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { LawdCode } from "../../data/lawd-codes";
 import { callAllPages, callDataGoKr } from "./datagokr";
-import type { ComplexInput, Dataset, TradeInput } from "./types";
+import type { ComplexInput, Dataset, IngestReport, TradeInput } from "./types";
 
 // 엔드포인트는 data.go.kr 의 서비스 개편에 대비해 환경변수로 바꿀 수 있습니다.
 const MOLIT_TRADE_URL =
@@ -82,9 +82,66 @@ function recentMonths(n: number, now = new Date()) {
   return out;
 }
 
-// K-apt 서버 장애가 이어지면 호출마다 재시도로 시간과 일일 한도를 낭비하므로 중단합니다.
+// K-apt 서버는 HTTP_ERROR(04)를 간헐적으로 냅니다. 연속 실패가 쌓이면 잠시 쉬었다가 재개하고,
+// 그래도 계속되거나 한도 초과(22)이면 이번 실행에서는 기본정보 호출을 멈춥니다.
 const BASIC_FAIL_LIMIT = 20;
+const BASIC_PAUSE_MS = 120_000;
+const BASIC_MAX_PAUSES = 5;
 let basicFailStreak = 0;
+let basicPauses = 0;
+let basicPause: Promise<void> | null = null;
+let basicStopped = false;
+const report: IngestReport = {
+  basicFailed: 0,
+  basicOutage: false,
+  basicBudgetExhausted: false,
+  basicMissing: 0,
+  listFailedRegions: [],
+  geocodeEnabled: false,
+};
+
+async function onBasicFailure(opts: Options, err: Error) {
+  if (/API 오류 22/.test(err.message)) {
+    if (!basicStopped) opts.log?.(`  ! 기본정보 일일 한도 초과 응답 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
+    basicStopped = true;
+    return;
+  }
+  if (++basicFailStreak < BASIC_FAIL_LIMIT || basicPause) return;
+  if (++basicPauses > BASIC_MAX_PAUSES) {
+    if (!basicStopped) opts.log?.(`  ! 기본정보 장애 지속 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
+    basicStopped = true;
+    report.basicOutage = true;
+    return;
+  }
+  opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — ${BASIC_PAUSE_MS / 1000}초 쉬고 재개합니다(${basicPauses}/${BASIC_MAX_PAUSES}).`);
+  basicPause = new Promise((r) => setTimeout(r, BASIC_PAUSE_MS)).then(() => {
+    basicFailStreak = 0;
+    basicPause = null;
+  });
+}
+
+// 기본정보 API 는 하루(한국 시간 자정 초기화) 호출 한도가 있어, 사용량을 파일에 남겨 여러 번 실행해도 넘지 않게 합니다.
+const BASIC_DAILY_LIMIT = Number(process.env.KAPT_BASIC_DAILY_LIMIT ?? 4800);
+const kstDate = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+let basicUsage: { date: string; count: number } | null = null;
+let budgetLogged = false;
+
+function takeBasicBudget(opts: Options) {
+  const file = path.join(opts.cacheDir, "kapt-basic-usage.json");
+  basicUsage ??= readJson(file, { date: kstDate(), count: 0 });
+  const today = kstDate();
+  if (basicUsage.date !== today) basicUsage = { date: today, count: 0 };
+  if (basicUsage.count >= BASIC_DAILY_LIMIT) {
+    if (!budgetLogged) opts.log?.(`  ! 기본정보 오늘(${today}) 한도 ${BASIC_DAILY_LIMIT}건 소진 — 나머지는 다음 실행에서 이어 받습니다.`);
+    budgetLogged = true;
+    report.basicBudgetExhausted = true;
+    return false;
+  }
+  budgetLogged = false;
+  basicUsage.count++;
+  fs.writeFileSync(file, JSON.stringify(basicUsage));
+  return true;
+}
 
 async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<KaptComplex[]> {
   const listCacheFile = path.join(opts.cacheDir, `kapt-list-${region.code}.json`);
@@ -92,31 +149,39 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
   if (!list) {
     try {
       list = await callAllPages(KAPT_LIST_URL, opts.serviceKey, { sigunguCode: region.code });
-      fs.writeFileSync(listCacheFile, JSON.stringify(list));
+      if (list.length) fs.writeFileSync(listCacheFile, JSON.stringify(list));
     } catch (err) {
       // K-apt 장애 시에도 실거래가만으로 단지를 만들 수 있도록 계속 진행합니다.
       opts.log?.(`  ! 단지목록 실패 ${region.code}: ${(err as Error).message}`);
+      report.listFailedRegions.push(`${region.sido} ${region.sigungu}`);
       return [];
     }
   }
   const cacheFile = path.join(opts.cacheDir, "kapt-basic.json");
   const cache = readJson<Record<string, Record<string, unknown>>>(cacheFile, {});
+  let fetched = 0;
   const result = await mapLimit(list, 4, async (row) => {
     const kaptCode = str(row.kaptCode);
     let info = cache[kaptCode];
-    if (!info && basicFailStreak >= BASIC_FAIL_LIMIT) {
+    if (!info && basicPause) await basicPause;
+    if (!info && (basicStopped || !takeBasicBudget(opts))) {
       info = {};
     } else if (!info) {
       try {
-        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 1);
+        // 재시도도 한도에 들어가므로 한 번씩 한도를 확인하며 다시 부릅니다.
+        const body = await callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 0).catch(async (err) => {
+          if (!takeBasicBudget(opts)) throw err;
+          await new Promise((r) => setTimeout(r, 1000));
+          return callDataGoKr(KAPT_BASIC_URL, opts.serviceKey, { kaptCode }, 0);
+        });
         info = (body.item ?? body.items[0] ?? {}) as Record<string, unknown>;
         cache[kaptCode] = info;
+        if (++fetched % 50 === 0) fs.writeFileSync(cacheFile, JSON.stringify(cache));
         basicFailStreak = 0;
       } catch (err) {
         opts.log?.(`  ! 기본정보 실패 ${kaptCode}: ${(err as Error).message}`);
-        if (++basicFailStreak === BASIC_FAIL_LIMIT) {
-          opts.log?.(`  ! 기본정보 연속 ${BASIC_FAIL_LIMIT}회 실패 — 이번 실행에서는 나머지 기본정보 호출을 건너뜁니다.`);
-        }
+        report.basicFailed++;
+        await onBasicFailure(opts, err as Error);
         info = {};
       }
     }
@@ -140,8 +205,17 @@ async function fetchKaptComplexes(opts: Options, region: LawdCode): Promise<Kapt
 
 async function fetchTrades(opts: Options, region: LawdCode): Promise<RawTrade[]> {
   const out: RawTrade[] = [];
-  for (const ym of recentMonths(opts.months)) {
-    const items = await callAllPages(MOLIT_TRADE_URL, opts.serviceKey, { LAWD_CD: region.code, DEAL_YMD: ym });
+  for (const [i, ym] of recentMonths(opts.months).entries()) {
+    // 실거래 신고 기한(30일) 때문에 최근 두 달은 매번 새로 받고, 그 이전 달만 캐시합니다.
+    const cacheFile = path.join(opts.cacheDir, "trades", `${region.code}-${ym}.json`);
+    let items = i >= 2 ? readJson<Record<string, unknown>[] | null>(cacheFile, null) : null;
+    if (!items) {
+      items = await callAllPages(MOLIT_TRADE_URL, opts.serviceKey, { LAWD_CD: region.code, DEAL_YMD: ym });
+      if (i >= 2) {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+        fs.writeFileSync(cacheFile, JSON.stringify(items));
+      }
+    }
     for (const it of items) {
       if (str(it.cdealType) === "O") continue; // 해제된 거래 제외
       const y = num(it.dealYear), m = num(it.dealMonth), d = num(it.dealDay);
@@ -172,6 +246,7 @@ async function geocode(opts: Options, query: string, cache: Record<string, [numb
   const url = `https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(query)}`;
   try {
     const res = await fetch(url, { headers: { Authorization: `KakaoAK ${opts.kakaoRestKey}` } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as { documents?: { x: string; y: string }[] };
     const doc = json.documents?.[0];
     cache[query] = doc ? [Number(doc.y), Number(doc.x)] : null;
@@ -264,8 +339,11 @@ export async function buildApiDataset(opts: Options): Promise<Dataset> {
       if (coords) [c.lat, c.lng] = coords;
     });
     fs.writeFileSync(geoCacheFile, JSON.stringify(geoCache));
-    opts.log?.(`  단지 ${regionComplexes.length}개, 거래 ${trades.length}건`);
+    const missingBasic = kapts.filter((k) => k.households == null && k.approvalDate == null).length;
+    report.basicMissing += missingBasic;
+    opts.log?.(`  단지 ${regionComplexes.length}개, 거래 ${trades.length}건, 기본정보 미수집 ${missingBasic}개`);
     complexes.push(...regionComplexes);
   }
-  return { source: "api", complexes };
+  report.geocodeEnabled = Boolean(opts.kakaoRestKey);
+  return { source: "api", complexes, report };
 }
